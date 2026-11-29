@@ -12,6 +12,10 @@ from aiogram.types import (Message, InlineKeyboardMarkup, InlineKeyboardButton,
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+
+# ВАЖНО: Вставьте сюда ДВА ваших Telegram ID (узнать можно в @userinfobot)
+ADMIN_IDS = [1175566660 , 6507451258] 
+
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN в панели Railway.")
 
@@ -35,7 +39,23 @@ async def init_db():
                 status TEXT DEFAULT 'pending'
             )
         """)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS allowed_users (
+                user_id INTEGER PRIMARY KEY
+            )
+        """)
         await db.commit()
+
+# --- ПРОВЕРКА ДОСТУПА ---
+async def is_allowed(user_id: int) -> bool:
+    # Проверяем, есть ли ID в списке администраторов
+    if user_id in ADMIN_IDS:
+        return True
+    # Если не админ, проверяем белый список
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute("SELECT 1 FROM allowed_users WHERE user_id = ?", (user_id,))
+        row = await cursor.fetchone()
+        return row is not None
 
 # --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
@@ -43,15 +63,49 @@ class OfferStates(StatesGroup):
     waiting_for_price = State()
     waiting_for_currency = State()
 
+# --- УПРАВЛЕНИЕ ДОСТУПОМ ---
+@dp.message(Command("allow"))
+async def cmd_allow(message: Message):
+    # Проверяем, что команду пишет один из админов
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    try:
+        target_id = int(message.text.split()[1])
+        async with aiosqlite.connect(DB_NAME) as db:
+            await db.execute("INSERT OR IGNORE INTO allowed_users (user_id) VALUES (?)", (target_id,))
+            await db.commit()
+        await message.answer(f"✅ Пользователь {target_id} добавлен в белый список.")
+    except (IndexError, ValueError):
+        await message.answer("❌ Ошибка! Используйте формат: /allow 123456789")
+
+@dp.message(Command("deny"))
+async def cmd_deny(message: Message):
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    try:
+        target_id = int(message.text.split()[1])
+        async with aiosqlite.connect(DB_NAME) as db:
+            await db.execute("DELETE FROM allowed_users WHERE user_id = ?", (target_id,))
+            await db.commit()
+        await message.answer(f"✅ Пользователь {target_id} удален из белого списка.")
+    except (IndexError, ValueError):
+        await message.answer("❌ Ошибка! Используйте формат: /deny 123456789")
+
 # --- 1. СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
+    if not await is_allowed(message.from_user.id):
+        await message.answer("❌ Доступ закрыт. Вы не авторизованы для использования этого бота.")
+        return
     await message.answer("Привет! Это бот для создания офферов. Нажми /create, чтобы создать оффер.")
 
 # --- 2. СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("create"))
 async def cmd_create(message: Message, state: FSMContext):
-    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT")
+    if not await is_allowed(message.from_user.id):
+        await message.answer("❌ Доступ закрыт.")
+        return
+    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT ")
     await state.set_state(OfferStates.waiting_for_nft_link)
 
 @dp.message(OfferStates.waiting_for_nft_link)
@@ -108,7 +162,7 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(
         f"🎁 **Ваш оффер готов!**\n\n"
         f"ID оффера: `{offer_id}`\n\n"
-        f"👉 Чтобы отправить его получателю, скопируйте эту команду и вставьте в чат с ним:\n\n"
+        f"👉 Чтобы отправить его ослу, скопируйте эту команду и вставьте в чат с ним:\n\n"
         f"`{inline_command}`\n\n"
         f"*(Нажмите на текст выше, чтобы скопировать)*",
         parse_mode="Markdown"
@@ -204,37 +258,30 @@ async def inline_offer_handler(inline_query: InlineQuery):
 # --- 4. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
-    # Текст сокращен, чтобы точно поместиться в окно (лимит 200 символов)
     instructions = (
         "📖 ИНСТРУКЦИЯ:\n\n"
         "1. Жмите «Принять», чтобы перейти в профиль.\n"
         "2. Нажмите «Три точки» -> «Отправить подарок», выберите NFT из оффера.\n"
         "3. После отправки вы получите Stars или Gram."
     )
-    
-    # Показываем всплывающее окно
     await callback.answer(text=instructions, show_alert=True)
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" (УДАЛЕНИЕ СООБЩЕНИЯ) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
-    # 1. Отвечаем на нажатие
     await callback.answer("Вы отклонили оффер.")
 
     try:
         offer_id = callback.data.split("_")[1]
         
-        # 2. Меняем статус в БД
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
 
-        # 3. УДАЛЯЕМ СООБЩЕНИЕ С ОФФЕРОМ
         try:
             await callback.message.delete()
         except Exception as delete_err:
             logging.warning(f"Не удалось удалить сообщение: {delete_err}")
-            # Если удалить нельзя (например, нет прав), просто убираем кнопки
             try:
                 await callback.message.edit_reply_markup(reply_markup=None)
             except Exception:
