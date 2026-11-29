@@ -174,9 +174,18 @@ async def inline_offer_handler(inline_query: InlineQuery):
         f"🔗 Ссылка на подарок:\n{nft_link}"
     )
 
+    # Ссылка на профиль создателя для кнопки "Принять"
+    creator_profile_link = f"tg://user?id={creator_id}"
+
+    # НОВАЯ КЛАВИАТУРА: 3 КНОПКИ
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}"),
-         InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")]
+        [
+            InlineKeyboardButton(text="✅ Принять", url=creator_profile_link),
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
+        ],
+        [
+            InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")
+        ]
     ])
 
     result = InlineQueryResultArticle(
@@ -192,51 +201,18 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ОКНО + КНОПКА В ЧАТ) ---
-@dp.callback_query(F.data.startswith("accept_"))
-async def accept_offer(callback: CallbackQuery):
-    try:
-        offer_id = callback.data.split("_")[1]
-        
-        async with aiosqlite.connect(DB_NAME) as db:
-            cursor = await db.execute("SELECT creator_id FROM offers WHERE id = ?", (offer_id,))
-            row = await cursor.fetchone()
-            
-            if not row:
-                await callback.answer("Оффер не найден.", show_alert=True)
-                return
-                
-            creator_id = row[0]
-
-        # 1. Вызываем всплывающее окно (Alert) с правилами
-        rules_text = (
-            "⚠️ ВНИМАНИЕ!\n\n"
-            "1. Отправляйте NFT только этому пользователю.\n"
-            "2. Не переходите в сторонние боты.\n"
-            "3. Нажмите ОК, чтобы получить кнопку перехода."
-        )
-        
-        # Это покажет окно
-        await callback.answer(text=rules_text, show_alert=True)
-
-        # 2. СРАЗУ ОТПРАВЛЯЕМ КНОПКУ ПРЯМО В ЧАТ
-        creator_profile_link = f"tg://user?id={creator_id}"
-        new_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="👤 Перейти в профиль продавца", url=creator_profile_link)]
-        ])
-        
-        # Отправляем сообщение в тот же чат, где нажали кнопку
-        await callback.message.answer(
-            text="👇 Нажмите кнопку ниже, чтобы перейти в профиль продавца:",
-            reply_markup=new_keyboard
-        )
-
-    except Exception as e:
-        logging.error(f"Ошибка в accept_offer: {e}")
-        try:
-            await callback.answer("Произошла ошибка. Попробуйте еще раз.", show_alert=True)
-        except:
-            pass
+# --- 4. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
+@dp.callback_query(F.data.startswith("instruction_"))
+async def instruction_offer(callback: CallbackQuery):
+    # Текст инструкции
+    rules_text = (
+        "⚠️ ВНИМАНИЕ!\n\n"
+        "1. Отправляйте NFT только этому пользователю.\n"
+        "2. Не переходите в сторонние боты.\n"
+        "3. После отправки подарка, дождитесь оплаты."
+    )
+    # Показываем всплывающее окно
+    await callback.answer(text=rules_text, show_alert=True)
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
 @dp.callback_query(F.data.startswith("decline_"))
@@ -250,12 +226,10 @@ async def decline_offer(callback: CallbackQuery):
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
 
-        # Пытаемся убрать кнопки из сообщения
         try:
             await callback.message.edit_reply_markup(reply_markup=None)
         except Exception:
             pass
-            
     except Exception as e:
         logging.error(f"Ошибка в decline_offer: {e}")
 
