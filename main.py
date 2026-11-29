@@ -1,16 +1,14 @@
 import asyncio
 import logging
 import os
-from aiogram import Bot, Dispatcher, types, F
+from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 
 # --- НАСТРОЙКИ ---
-# Берем токен из переменной окружения Railway (которую нужно создать в панели)
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN в панели Railway.")
 
@@ -21,9 +19,10 @@ dp = Dispatcher()
 # --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
+    waiting_for_price = State()
 
-# --- ХРАНИЛИЩЕ В ПАМЯТИ (вместо базы данных) ---
-user_nft_links = {}
+# --- ХРАНИЛИЩЕ В ПАМЯТИ ---
+user_offers = {}
 
 # 1. Команда /start
 @dp.message(Command("start"))
@@ -34,11 +33,11 @@ async def cmd_start(message: Message):
         "Нажми /create, чтобы создать оффер."
     )
 
-# 2. Команда /create - просим ссылку
+# 2. Команда /create
 @dp.message(Command("create"))
 async def cmd_create(message: Message, state: FSMContext):
     await message.answer(
-        "🔗 Пришлите ссылку на NFT (например, https://t.me/nft/PlushPepe-1348):\n\n"
+        "🔗 Шаг 1. Пришлите ссылку на NFT (например, https://t.me/nft/PlushPepe-1348):\n\n"
         "⚠️ Ссылку нужно копировать через кнопку «Поделиться» в профиле Telegram."
     )
     await state.set_state(OfferStates.waiting_for_nft_link)
@@ -48,50 +47,62 @@ async def cmd_create(message: Message, state: FSMContext):
 async def process_nft_link(message: Message, state: FSMContext):
     link = message.text.strip()
 
-    # Проверяем, что это ссылка Telegram NFT
     if not link.startswith("https://t.me/nft/"):
-        await message.answer(
-            "❌ Ошибка! Это не ссылка на Telegram NFT.\n"
-            "Пожалуйста, отправьте ссылку формата: https://t.me/nft/Название-Номер"
-        )
+        await message.answer("❌ Ошибка! Отправьте ссылку формата: https://t.me/nft/Название-Номер")
         return
 
-    # Сохраняем ссылку в памяти
-    user_id = message.from_user.id
-    user_nft_links[user_id] = link
+    # Сохраняем ссылку во временное хранилище
+    await state.update_data(nft_link=link)
+    
+    await message.answer("💰 Шаг 2. Введите цену в TON (просто число, например: 5.5):")
+    await state.set_state(OfferStates.waiting_for_price)
 
+# 4. Обработка цены и создание оффера
+@dp.message(OfferStates.waiting_for_price)
+async def process_price(message: Message, state: FSMContext):
+    price_text = message.text.strip().replace(',', '.')
+    
+    try:
+        price = float(price_text)
+    except ValueError:
+        await message.answer("❌ Ошибка! Введите цену числом (например: 5 или 5.5)")
+        return
+
+    # Получаем сохраненную ссылку
+    data = await state.get_data()
+    nft_link = data.get('nft_link')
+    
+    user_id = message.from_user.id
+    user_offers[user_id] = {'link': nft_link, 'price': price}
+    
     await state.clear()
 
-    # Кнопка для проверки
+    # Кнопки для оффера
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📤 Проверить оффер", callback_data="send_offer")]
+        [InlineKeyboardButton(text="✅ Принять", callback_data="accept_offer"),
+         InlineKeyboardButton(text="❌ Отклонить", callback_data="decline_offer")]
     ])
 
-    # Отправляем сообщение со ссылкой (Telegram сам подтянет картинку)
+    # Отправляем оффер с ценой, ссылкой и кнопками
+    # Ссылка автоматически развернется в карточку с картинкой!
     await message.answer(
-        f"✅ **Оффер сформирован!**\n"
-        f"Вот как он будет выглядеть:\n\n"
-        f"{link}",
+        f"🎁 **Новый оффер!**\n\n"
+        f"💰 **Цена:** {price} TON\n"
+        f"🔗 **Предмет:**\n{nft_link}",
         reply_markup=keyboard,
         parse_mode="Markdown"
     )
 
-# 4. Имитация отправки оффера
-@dp.callback_query(F.data == "send_offer")
-async def send_offer(callback: CallbackQuery):
-    user_id = callback.from_user.id
-    link = user_nft_links.get(user_id)
-
-    if not link:
-        await callback.answer("Ссылка не найдена. Создайте оффер заново.", show_alert=True)
-        return
-
-    await callback.message.answer(
-        f"🎁 **Вам отправлен оффер!**\n\n"
-        f"{link}",
-        parse_mode="Markdown"
-    )
-    await callback.answer("Оффер отправлен!")
+# 5. Обработка кнопок "Принять / Отклонить"
+@dp.callback_query(F.data.in_({"accept_offer", "decline_offer"}))
+async def handle_offer_buttons(callback: CallbackQuery):
+    action = "Принят" if callback.data == "accept_offer" else "Отклонен"
+    
+    # Убираем кнопки после нажатия, чтобы не нажимали дважды
+    await callback.message.edit_reply_markup(reply_markup=None)
+    
+    await callback.message.answer(f"Статус оффера: **{action}** ✅")
+    await callback.answer(f"Вы {action.lower()}и оффер!")
 
 # --- ЗАПУСК ---
 async def main():
