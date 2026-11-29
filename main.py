@@ -46,12 +46,12 @@ class OfferStates(StatesGroup):
 # --- 1. СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
-    await message.answer("Привет! Нажми /create, чтобы создать оффер.")
+    await message.answer("Привет! Это бот для создания scam offerov. Нажми /create, чтобы создать оффер.")
 
 # --- 2. СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("create"))
 async def cmd_create(message: Message, state: FSMContext):
-    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT (например, https://t.me/nft/PlushPepe-1348):")
+    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT ")
     await state.set_state(OfferStates.waiting_for_nft_link)
 
 @dp.message(OfferStates.waiting_for_nft_link)
@@ -87,7 +87,7 @@ async def process_price(message: Message, state: FSMContext):
 
 @dp.callback_query(OfferStates.waiting_for_currency, F.data.in_({"curr_stars", "curr_gram"}))
 async def process_currency(callback: CallbackQuery, state: FSMContext):
-    currency = "Stars" if callback.data == "curr_stars" else "GRAM"
+    currency = "Stars" if callback.data == "curr_stars" else "Gram"
     
     data = await state.get_data()
     await state.clear()
@@ -108,14 +108,14 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(
         f"🎁 **Ваш оффер готов!**\n\n"
         f"ID оффера: `{offer_id}`\n\n"
-        f"👉 Чтобы отправить его другу, скопируйте эту команду и вставьте в чат с ним:\n\n"
+        f"👉 Чтобы отправить его ослу, скопируйте эту команду и вставьте в чат с ним:\n\n"
         f"`{inline_command}`\n\n"
         f"*(Нажмите на текст выше, чтобы скопировать)*",
         parse_mode="Markdown"
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ (Отправка в чат с другом) ---
+# --- 3. ИНЛАЙН-РЕЖИМ ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
@@ -144,21 +144,21 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     nft_link, nft_name, price, currency, status, creator_id = row
 
-    # --- ФОРМАТИРОВАНИЕ ЦЕНЫ И ВАЛЮТЫ ---
+    # --- ФОРМАТИРОВАНИЕ ЦЕНЫ ---
     if price.is_integer():
         price_formatted = int(price)
     else:
         price_formatted = price
 
+    # Форматируем: 1500⭐Stars или 1500💎Gram
     if currency == "Stars":
-        currency_formatted = "⭐"
+        currency_formatted = "⭐Stars"
     else: 
-        currency_formatted = "💎"
+        currency_formatted = "💎Gram"
 
-    # УБРАЛИ ПРОБЕЛ ЗДЕСЬ (было: f"{price_formatted} {currency_formatted}")
-    price_str = f"{price_formatted}{currency_formatted}" 
+    price_str = f"{price_formatted}{currency_formatted}"
 
-    # Получаем имя/юзернейм создателя
+    # Получаем имя создателя
     creator_name = "Пользователь"
     try:
         creator = await bot.get_chat(creator_id)
@@ -193,7 +193,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПОК ПРИНЯТИЯ/ОТКЛОНЕНИЯ ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ПРАВИЛА) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
@@ -202,31 +202,54 @@ async def accept_offer(callback: CallbackQuery):
         cursor = await db.execute("SELECT creator_id, status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         
-        if not row or row[1] != 'pending':
-            await callback.answer("Этот оффер уже был обработан.", show_alert=True)
-            await callback.message.edit_reply_markup(reply_markup=None)
+        if not row:
+            await callback.answer("Оффер не найден.", show_alert=True)
             return
-        
+            
         creator_id = row[0]
+        status = row[1]
+
+        # Если оффер уже был обработан
+        if status != 'pending':
+            await callback.answer("Этот оффер уже был обработан.", show_alert=True)
+            return
+
+    # Ссылка на профиль создателя
+    creator_profile_link = f"tg://user?id={creator_id}"
+    
+    # Текст правил безопасности
+    rules_text = (
+        "⚠️ **Чтобы вас не обманули, следуйте правилам:**\n\n"
+        "1️⃣ Внимательно смотрите на цены которые вам предлогают.\n"
+        "2️⃣ Проверяйте профиль отправителя и его историю.\n"
+        "3️⃣ Используйте гаранта (бота) для крупных сделок.\n\n"
+        "👇 Если вы уверены в сделке, нажмите кнопку ниже:"
+    )
+
+    # Кнопка перехода в профиль (появляется ТОЛЬКО после правил)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎁 Передать подарок (Мой профиль)", url=creator_profile_link)]
+    ])
+    
+    # Отправляем правила в личку тому, кто нажал
+    await bot.send_message(
+        chat_id=callback.from_user.id,
+        text=rules_text,
+        reply_markup=keyboard,
+        parse_mode="Markdown"
+    )
+    
+    # Убираем кнопки из общего чата (чтобы не жали другие)
+    await callback.message.edit_reply_markup(reply_markup=None)
+    
+    # Меняем статус в БД на "accepted" (чтобы оффер больше не показывался в инлайне)
+    async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
         await db.commit()
 
-    creator_profile_link = f"tg://user?id={creator_id}"
-    
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👤 Отправить подарок (Профиль)", url=creator_profile_link)]
-    ])
-    
-    await callback.message.edit_reply_markup(reply_markup=None)
-    
-    await bot.send_message(
-        chat_id=callback.from_user.id,
-        text=f"✅ **Вы приняли оффер!**\n\n"
-             f"Нажмите на кнопку ниже, чтобы перейти в профиль отправителя и отправить ему подарок.",
-        reply_markup=keyboard
-    )
-    await callback.answer("Оффер принят!")
+    await callback.answer("Правила отправлены вам в личные сообщения!")
 
+# --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
