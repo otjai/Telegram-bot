@@ -192,11 +192,11 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (КОРОТКИЙ ТЕКСТ) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
-    # СРАЗУ ОТВЕЧАЕМ, ЧТОБЫ КНОПКА НЕ ЗАВИСАЛА (БЕЗ АЛЕРТА)
-    await callback.answer("Загрузка инструкции...")
+    # СРАЗУ ОТВЕЧАЕМ, ЧТОБЫ КНОПКА НЕ ЗАВИСАЛА
+    await callback.answer()
 
     try:
         offer_id = callback.data.split("_")[1]
@@ -211,36 +211,34 @@ async def accept_offer(callback: CallbackQuery):
                 
             creator_id = row[0]
 
-        # ТЕКСТ ИНСТРУКЦИИ
+        # КОРОТКИЙ ТЕКСТ (чтобы точно поместился в окно)
         rules_text = (
-            "⚠️ ЧТОБЫ ВАС НЕ ОБМАНУЛИ, СЛЕДУЙТЕ ПРАВИЛАМ:\n\n"
-            "1️⃣ Убедитесь, что вы отправляете NFT именно ему, а не кому-либо другому.\n"
-            "2️⃣ Не переходите ни в каких сторонних ботов.\n"
-            "3️⃣ Нажмите кнопку ниже, чтобы передать NFT за плату, указанную в оффере."
+            "⚠️ ВНИМАНИЕ!\n\n"
+            "1. Отправляйте NFT только этому пользователю.\n"
+            "2. Не переходите в сторонние боты.\n"
+            "3. Нажмите кнопку ниже для перехода в профиль."
         )
         
-        # ПОКАЗЫВАЕМ ИНСТРУКЦИЮ (АЛЕРТ)
+        # ПОКАЗЫВАЕМ ИНСТРУКЦИЮ
         await callback.answer(text=rules_text, show_alert=True)
 
-        # ПЫТАЕМСЯ ЗАМЕНИТЬ КНОПКИ НА ССЫЛКУ
+        # МЕНЯЕМ КНОПКИ НА ССЫЛКУ
         creator_profile_link = f"tg://user?id={creator_id}"
         new_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="👤 Перейти в профиль продавца", url=creator_profile_link)]
+            [InlineKeyboardButton(text="👤 Перейти в профиль", url=creator_profile_link)]
         ])
         
         try:
             await callback.message.edit_reply_markup(reply_markup=new_keyboard)
         except Exception:
-            pass # Если не получилось - ничего страшного, инструкция уже показана
+            pass
 
     except Exception as e:
         logging.error(f"Ошибка в accept_offer: {e}")
-        await callback.answer("Произошла ошибка. Попробуйте позже.", show_alert=True)
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
-    # СРАЗУ ОТВЕЧАЕМ
     await callback.answer("Вы отклонили оффер.", show_alert=True)
 
     try:
@@ -265,4 +263,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-  
