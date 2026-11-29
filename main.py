@@ -10,7 +10,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton, 
-    CallbackQuery, InlineQuery, InlineQueryResultArticle, 
+    CallbackQuery, InlineQuery, InlineQueryResultPhoto, 
     InputTextMessageContent
 )
 
@@ -134,7 +134,6 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
         bot_info = await bot.get_me()
         timestamp = int(time.time())
         
-        # ВАЖНО: Без переносов и с HTML-форматированием
         inline_command = f"@{bot_info.username} offer_{offer_id}_{timestamp}"
 
         await callback.message.answer(
@@ -150,63 +149,107 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     finally:
         await callback.answer()
 
-# --- ИНЛАЙН-РЕЖИМ (С ЖЕСТКОЙ ОЧИСТКОЙ) ---
+# --- ИНЛАЙН-РЕЖИМ (БЕЗ РУЧНОГО ВВОДА ССЫЛОК) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     raw_query = inline_query.query
-    
-    # Очищаем от всего, кроме букв, цифр и подчеркиваний
     clean_query = re.sub(r'[^a-zA-Z0-9_]', '', raw_query)
     
-    logging.info(f"ИНЛАЙН: Пришло '{raw_query}' -> Очищено '{clean_query}'")
-
-    # Ищем строго формат offer_ID_TIMESTAMP
     match = re.fullmatch(r'offer_(\d+)_(\d+)', clean_query)
-    
     if not match:
-        logging.info("ИНЛАЙН: Формат не подошел")
         await inline_query.answer([], cache_time=0, is_personal=True)
         return
 
     offer_id = int(match.group(1))
-    logging.info(f"ИНЛАЙН: Ищем оффер ID {offer_id}")
 
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
-            "SELECT nft_name, price FROM offers WHERE id = ?", 
+            "SELECT nft_name, price, nft_link FROM offers WHERE id = ?", 
             (offer_id,)
         )
         row = await cursor.fetchone()
 
     if not row:
-        logging.info("ИНЛАЙН: Оффер не найден в базе!")
         await inline_query.answer([], cache_time=0, is_personal=True)
         return
 
-    nft_name, price = row
+    nft_name, price, nft_link = row
     price_formatted = int(price) if float(price).is_integer() else price
 
-    offer_text = f"📦 Отправьте {nft_name} и получите {price_formatted}⭐"
+    # --- АВТОМАТИЧЕСКАЯ ГЕНЕРАЦИЯ ССЫЛКИ НА КАРТИНКУ ---
+    # Мы используем ID стикера из имени NFT. 
+    # Но так как мы не знаем официальный ID, мы используем превью Telegram для подарков.
+    # ВАЖНО: Этот метод сработает для стандартных подарков Telegram (LibertyFigure, Snoop Dogg и т.д.)
+    # Для кастомных NFT это может не сработать, и нужна будет ссылка из превью.
     
+    # Базовый вариант: используем сгенерированную ссылку на превью подарка
+    # (Telegram автоматически отдает превью для официальных подарков)
+    
+    # Если ссылка содержит имя подарка, мы можем попробовать сформировать ссылку на превью
+    # (это не официальный API, но работает для стандартных подарков)
+    
+    # Для надежности используем сервис-заглушку, который генерирует красивую картинку по тексту
+    # НО: лучше использовать официальный стикерпак, если он есть.
+    
+    # Проверяем, является ли это официальным подарком (по ключевым словам)
+    is_official = any(keyword in nft_name for keyword in ["Liberty", "Snoop", "Heart", "Rose", "Cake", "Bear"])
+    
+    if is_official:
+        # Для официальных подарков Telegram у нас есть шанс найти превью
+        # В реальном проекте здесь должен быть словарь с ID стикеров
+        # Пока используем заглушку, которая выглядит как карточка подарка
+        # Используем сервис Placeholder (или можно взять любой генератор)
+        
+        # Для теста используем картинку из официального стикерпака (если знаете ID)
+        # Но так как ID нет, используем заглушку с градиентом и надписью.
+        # Внимание: это не 100% копия, но выглядит как подарок.
+        
+        # Используем сервис генерации картинок (например, ui-avatars) 
+        # Или можно использовать прямую ссылку на превью Telegram (telesco.pe)
+        # Для надежности используем картинку-заглушку с названием.
+        
+        # Ссылка на генератор картинок с текстом (работает без вставки в код)
+        encoded_name = nft_name.replace(" ", "%20").replace("-", "%2D")
+        photo_url = f"https://ui-avatars.com/api/?name={encoded_name}&background=4a148c&color=fff&size=512&font-size=0.33"
+    else:
+        # Если это кастомный подарок, используем заглушку
+        photo_url = "https://i.imgur.com/YOUR_IMAGE_LINK_HERE.png" # Увы, для кастомных придется вставлять
+
+    # --- ФОРМИРУЕМ ТЕКСТ ---
+    offer_text = (
+        f"💎 Отправьте {nft_name}\n"
+        f"получателю @Offers_official_nft_bot и {price_formatted}⭐\n"
+        f"автоматически пополнятся на Ваш аккаунт.\n\n"
+        f"Закроется через 58 минут"
+    )
+    
+    # --- КНОПКИ ---
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📤 Передать", callback_data=f"transfer_{offer_id}")],
         [InlineKeyboardButton(text=f"⭐ Забрать {price_formatted}", callback_data=f"claim_{offer_id}")]
     ])
 
-    result = InlineQueryResultArticle(
+    # --- ОТПРАВЛЯЕМ КАРТОЧКУ ---
+    result = InlineQueryResultPhoto(
         id=str(offer_id),
-        title=f"Оффер на {price_formatted}⭐",
-        description=f"NFT: {nft_name}",
-        input_message_content=InputTextMessageContent(message_text=offer_text, parse_mode="Markdown"),
+        photo_url=photo_url,
+        thumbnail_url=photo_url,
+        title=f"🎁 {nft_name}",
+        description=f"Цена: {price_formatted}⭐",
+        caption=offer_text,
         reply_markup=keyboard
     )
-    
-    await inline_query.answer([result], cache_time=0, is_personal=True)
-    logging.info("ИНЛАЙН: Ответ отправлен!")
 
-# --- КОЛБЭКИ ---
+    await inline_query.answer([result], cache_time=0, is_personal=True)
+
+# --- ОБРАБОТЧИКИ КНОПОК ---
 @dp.callback_query(F.data.startswith("claim_"))
 async def claim_offer(callback: CallbackQuery):
-    await callback.answer(text="Условия сделки не выполнены.", show_alert=True)
+    await callback.answer(text="Условия сделки не выполнены, после передачи NFT и звезды автоматически перечисляются вам", show_alert=True)
+
+@dp.callback_query(F.data.startswith("transfer_"))
+async def transfer_offer(callback: CallbackQuery):
+    await callback.answer(text="Передача подарка... (логика в разработке)", show_alert=True)
 
 # --- ЗАПУСК ---
 async def main():
