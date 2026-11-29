@@ -46,12 +46,12 @@ class OfferStates(StatesGroup):
 # --- 1. СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
-    await message.answer("Привет! Нажми /create, чтобы создать оффер для мамонта.")
+    await message.answer("Привет! Нажми /create, чтобы создать оффер.")
 
 # --- 2. СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("create"))
 async def cmd_create(message: Message, state: FSMContext):
-    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT:")
+    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT (например, https://t.me/nft/PlushPepe-1348):")
     await state.set_state(OfferStates.waiting_for_nft_link)
 
 @dp.message(OfferStates.waiting_for_nft_link)
@@ -64,7 +64,7 @@ async def process_nft_link(message: Message, state: FSMContext):
     nft_name = link.split('/')[-1]
     await state.update_data(nft_link=link, nft_name=nft_name)
     
-    await message.answer(f"✅ NFT: {nft_name} сохранен.\n\n💰 Шаг 2. Укажите сумму:")
+    await message.answer(f"✅ NFT: {nft_name} сохранен.\n\n💰 Шаг 2. Укажите сумму (например, 1500):")
     await state.set_state(OfferStates.waiting_for_price)
 
 @dp.message(OfferStates.waiting_for_price)
@@ -72,7 +72,7 @@ async def process_price(message: Message, state: FSMContext):
     try:
         price = float(message.text.strip().replace(',', '.'))
     except ValueError:
-        await message.answer("❌ Ошибка! Введите цену числом.")
+        await message.answer("❌ Ошибка! Введите цену числом (например, 676):")
         return
 
     await state.update_data(price=price)
@@ -109,12 +109,13 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
         f"🎁 **Ваш оффер готов!**\n\n"
         f"ID оффера: `{offer_id}`\n\n"
         f"👉 Чтобы отправить его другу, скопируйте эту команду и вставьте в чат с ним:\n\n"
-        f"`{inline_command}`",
+        f"`{inline_command}`\n\n"
+        f"*(Нажмите на текст выше, чтобы скопировать)*",
         parse_mode="Markdown"
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ ---
+# --- 3. ИНЛАЙН-РЕЖИМ (Отправка в чат с другом) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
@@ -131,7 +132,8 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
-            "SELECT nft_link, nft_name, price, currency, status FROM offers WHERE id = ?", 
+            """SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id 
+               FROM offers o WHERE o.id = ?""", 
             (offer_id,)
         )
         row = await cursor.fetchone()
@@ -140,7 +142,38 @@ async def inline_offer_handler(inline_query: InlineQuery):
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
 
-    nft_link, nft_name, price, currency, status = row
+    nft_link, nft_name, price, currency, status, creator_id = row
+
+    # --- ФОРМАТИРОВАНИЕ ЦЕНЫ И ВАЛЮТЫ ---
+    if price.is_integer():
+        price_formatted = int(price)
+    else:
+        price_formatted = price
+
+    if currency == "Stars":
+        currency_formatted = "⭐"
+    else: 
+        currency_formatted = "💎"
+
+    # УБРАЛИ ПРОБЕЛ ЗДЕСЬ (было: f"{price_formatted} {currency_formatted}")
+    price_str = f"{price_formatted}{currency_formatted}" 
+
+    # Получаем имя/юзернейм создателя
+    creator_name = "Пользователь"
+    try:
+        creator = await bot.get_chat(creator_id)
+        if creator.username:
+            creator_name = f"@{creator.username}"
+        elif creator.first_name:
+            creator_name = creator.first_name
+    except Exception:
+        pass 
+
+    offer_text = (
+        f"🎁 {creator_name} предлагает вам\n"
+        f"{price_str} за ваш уникальный подарок\n\n"
+        f"🔗 Ссылка на подарок:\n{nft_link}"
+    )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}"),
@@ -149,20 +182,18 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     result = InlineQueryResultArticle(
         id=str(offer_id),
-        title=f"🎁 Оффер: {nft_name}",
-        description=f"Цена: {price} {currency}",
+        title=f"🎁 Оффер от {creator_name}",
+        description=f"Цена: {price_str} | {nft_name}",
         input_message_content=InputTextMessageContent(
-            message_text=f"🎁 **Оффер на NFT**\n\n"
-                         f"💰 **Цена:** {price} {currency}\n"
-                         f"🔗 **Предмет:**\n{nft_link}",
-            parse_mode="Markdown"
+            message_text=offer_text,
+            parse_mode="Markdown" 
         ),
         reply_markup=keyboard
     )
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПОК ---
+# --- 4. ОБРАБОТКА КНОПОК ПРИНЯТИЯ/ОТКЛОНЕНИЯ ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
@@ -171,10 +202,8 @@ async def accept_offer(callback: CallbackQuery):
         cursor = await db.execute("SELECT creator_id, status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         
-        # Если статус уже не pending, значит кто-то (или вы) уже нажал кнопку
         if not row or row[1] != 'pending':
             await callback.answer("Этот оффер уже был обработан.", show_alert=True)
-            # Убираем кнопки из чата, чтобы не вводить в заблуждение
             await callback.message.edit_reply_markup(reply_markup=None)
             return
         
@@ -182,17 +211,14 @@ async def accept_offer(callback: CallbackQuery):
         await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
         await db.commit()
 
-    # Ссылка на профиль создателя
     creator_profile_link = f"tg://user?id={creator_id}"
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👤 Отправить подарок (Профиль)", url=creator_profile_link)]
     ])
     
-    # Убираем старые кнопки из сообщения в чате
     await callback.message.edit_reply_markup(reply_markup=None)
     
-    # Отправляем сообщение в личку тому, кто нажал
     await bot.send_message(
         chat_id=callback.from_user.id,
         text=f"✅ **Вы приняли оффер!**\n\n"
@@ -209,7 +235,6 @@ async def decline_offer(callback: CallbackQuery):
         cursor = await db.execute("SELECT status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         
-        # Защита от повторного нажатия
         if not row or row[0] != 'pending':
             await callback.answer("Этот оффер уже был обработан.", show_alert=True)
             await callback.message.edit_reply_markup(reply_markup=None)
@@ -218,10 +243,8 @@ async def decline_offer(callback: CallbackQuery):
         await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
         await db.commit()
 
-    # Убираем старые кнопки из сообщения в чате
     await callback.message.edit_reply_markup(reply_markup=None)
     
-    # Отправляем сообщение в личку
     await bot.send_message(
         chat_id=callback.from_user.id, 
         text="❌ **Вы отказались от оффера.**"
