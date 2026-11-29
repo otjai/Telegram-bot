@@ -204,18 +204,16 @@ async def inline_offer_handler(inline_query: InlineQuery):
 # --- 4. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
+    # Текст сокращен, чтобы точно поместиться в окно (лимит 200 символов)
     instructions = (
-        "📖 **ИНСТРУКЦИЯ ПО ПОЛУЧЕНИЮ ОПЛАТЫ:**\n\n"
-        "1️⃣ После нажатия на кнопку «Принять» вас перекидывает в профиль к покупателю.\n\n"
-        "2️⃣ Выберите: «Три точки» -> «Отправить подарок» и выберите NFT, который указан в оффере.\n\n"
-        "3️⃣ Как только вы отправите NFT, вам перечисляется Stars⭐/Gram💎."
+        "📖 ИНСТРУКЦИЯ:\n\n"
+        "1. Жмите «Принять», чтобы перейти в профиль.\n"
+        "2. Нажмите «Три точки» -> «Отправить подарок», выберите NFT из оффера.\n"
+        "3. После отправки вы получите Stars или Gram."
     )
     
-    # Отправляем текст в чат (так как он длинный для всплывающего окна)
-    await callback.message.answer(text=instructions, parse_mode="Markdown")
-    
-    # Отвечаем на колбэк, чтобы убрать часики загрузки
-    await callback.answer()
+    # Показываем всплывающее окно
+    await callback.answer(text=instructions, show_alert=True)
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" (УДАЛЕНИЕ СООБЩЕНИЯ) ---
 @dp.callback_query(F.data.startswith("decline_"))
