@@ -177,7 +177,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
     # Ссылка на профиль создателя для кнопки "Принять"
     creator_profile_link = f"tg://user?id={creator_id}"
 
-    # НОВАЯ КЛАВИАТУРА: 3 КНОПКИ
+    # КЛАВИАТУРА: 3 КНОПКИ
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="✅ Принять", url=creator_profile_link),
@@ -204,32 +204,44 @@ async def inline_offer_handler(inline_query: InlineQuery):
 # --- 4. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
-    # Текст инструкции
-    rules_text = (
-        "⚠️ ВНИМАНИЕ!\n\n"
-        "1. Отправляйте NFT только этому пользователю.\n"
-        "2. Не переходите в сторонние боты.\n"
-        "3. После отправки подарка, дождитесь оплаты."
+    instructions = (
+        "📖 **ИНСТРУКЦИЯ ПО ПОЛУЧЕНИЮ ОПЛАТЫ:**\n\n"
+        "1️⃣ После нажатия на кнопку «Принять» вас перекидывает в профиль к покупателю.\n\n"
+        "2️⃣ Выберите: «Три точки» -> «Отправить подарок» и выберите NFT, который указан в оффере.\n\n"
+        "3️⃣ Как только вы отправите NFT, вам перечисляется Stars⭐/Gram💎."
     )
-    # Показываем всплывающее окно
-    await callback.answer(text=rules_text, show_alert=True)
+    
+    # Отправляем текст в чат (так как он длинный для всплывающего окна)
+    await callback.message.answer(text=instructions, parse_mode="Markdown")
+    
+    # Отвечаем на колбэк, чтобы убрать часики загрузки
+    await callback.answer()
 
-# --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
+# --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" (УДАЛЕНИЕ СООБЩЕНИЯ) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
-    await callback.answer("Вы отклонили оффер.", show_alert=True)
+    # 1. Отвечаем на нажатие
+    await callback.answer("Вы отклонили оффер.")
 
     try:
         offer_id = callback.data.split("_")[1]
         
+        # 2. Меняем статус в БД
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
 
+        # 3. УДАЛЯЕМ СООБЩЕНИЕ С ОФФЕРОМ
         try:
-            await callback.message.edit_reply_markup(reply_markup=None)
-        except Exception:
-            pass
+            await callback.message.delete()
+        except Exception as delete_err:
+            logging.warning(f"Не удалось удалить сообщение: {delete_err}")
+            # Если удалить нельзя (например, нет прав), просто убираем кнопки
+            try:
+                await callback.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+            
     except Exception as e:
         logging.error(f"Ошибка в decline_offer: {e}")
 
