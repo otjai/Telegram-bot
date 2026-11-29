@@ -46,7 +46,7 @@ class OfferStates(StatesGroup):
 # --- 1. СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
-    await message.answer("Привет! Нажми /create, чтобы создать оффер.")
+    await message.answer("Привет! Нажми /create, чтобы создать оффер для мамонта.")
 
 # --- 2. СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("create"))
@@ -92,7 +92,6 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     await state.clear()
 
-    # Сохраняем оффер в БД
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "INSERT INTO offers (creator_id, nft_link, nft_name, price, currency) VALUES (?, ?, ?, ?, ?)",
@@ -103,7 +102,6 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
 
     await callback.message.edit_text("✅ Оффер создан!")
     
-    # Получаем имя бота для инлайн-режима
     bot_info = await bot.get_me()
     inline_command = f"@{bot_info.username} offer_{offer_id}"
 
@@ -111,18 +109,16 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
         f"🎁 **Ваш оффер готов!**\n\n"
         f"ID оффера: `{offer_id}`\n\n"
         f"👉 Чтобы отправить его другу, скопируйте эту команду и вставьте в чат с ним:\n\n"
-        f"`{inline_command}`\n\n"
-        f"*(Нажмите на текст выше, чтобы скопировать)*",
+        f"`{inline_command}`",
         parse_mode="Markdown"
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ (Отправка оффера в чат с другом) ---
+# --- 3. ИНЛАЙН-РЕЖИМ ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
 
-    # Если запрос не начинается с offer_, ничего не показываем
     if not query.startswith("offer_"):
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
@@ -133,7 +129,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
 
-    # Достаем оффер из БД
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "SELECT nft_link, nft_name, price, currency, status FROM offers WHERE id = ?", 
@@ -147,13 +142,11 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     nft_link, nft_name, price, currency, status = row
 
-    # Формируем кнопки для оффера прямо в чате с другом
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}"),
          InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")]
     ])
 
-    # Формируем результат для инлайн-режима
     result = InlineQueryResultArticle(
         id=str(offer_id),
         title=f"🎁 Оффер: {nft_name}",
@@ -169,7 +162,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПОК (ДЛЯ ДРУГА) ---
+# --- 4. ОБРАБОТКА КНОПОК ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
@@ -178,28 +171,32 @@ async def accept_offer(callback: CallbackQuery):
         cursor = await db.execute("SELECT creator_id, status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         
+        # Если статус уже не pending, значит кто-то (или вы) уже нажал кнопку
         if not row or row[1] != 'pending':
-            await callback.answer("Оффер уже обработан.", show_alert=True)
+            await callback.answer("Этот оффер уже был обработан.", show_alert=True)
+            # Убираем кнопки из чата, чтобы не вводить в заблуждение
+            await callback.message.edit_reply_markup(reply_markup=None)
             return
         
         creator_id = row[0]
         await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
         await db.commit()
 
+    # Ссылка на профиль создателя
     creator_profile_link = f"tg://user?id={creator_id}"
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👤 Перейти в профиль отправителя", url=creator_profile_link)]
+        [InlineKeyboardButton(text="👤 Отправить подарок (Профиль)", url=creator_profile_link)]
     ])
     
-    # Убираем кнопки из сообщения в чате
+    # Убираем старые кнопки из сообщения в чате
     await callback.message.edit_reply_markup(reply_markup=None)
     
-    # Отправляем сообщение от бота (чтобы друг видел инструкцию)
+    # Отправляем сообщение в личку тому, кто нажал
     await bot.send_message(
         chat_id=callback.from_user.id,
         text=f"✅ **Вы приняли оффер!**\n\n"
-             f"Перейдите в профиль отправителя и нажмите «Отправить подарок».",
+             f"Нажмите на кнопку ниже, чтобы перейти в профиль отправителя и отправить ему подарок.",
         reply_markup=keyboard
     )
     await callback.answer("Оффер принят!")
@@ -209,12 +206,27 @@ async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
     
     async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute("SELECT status FROM offers WHERE id = ?", (offer_id,))
+        row = await cursor.fetchone()
+        
+        # Защита от повторного нажатия
+        if not row or row[0] != 'pending':
+            await callback.answer("Этот оффер уже был обработан.", show_alert=True)
+            await callback.message.edit_reply_markup(reply_markup=None)
+            return
+
         await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
         await db.commit()
 
+    # Убираем старые кнопки из сообщения в чате
     await callback.message.edit_reply_markup(reply_markup=None)
-    await bot.send_message(chat_id=callback.from_user.id, text="❌ Вы отклонили оффер.")
-    await callback.answer("Отклонено")
+    
+    # Отправляем сообщение в личку
+    await bot.send_message(
+        chat_id=callback.from_user.id, 
+        text="❌ **Вы отказались от оффера.**"
+    )
+    await callback.answer("Вы отказались от оффера.")
 
 # --- ЗАПУСК ---
 async def main():
