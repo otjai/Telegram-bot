@@ -123,7 +123,7 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(
         f"✅ **Оффер #{offer_id} создан!**\n\n"
         f"Чтобы отправить его мамонту, напишите в чате с ним:\n"
-        f"`@{bot.username} {offer_id}`\n\n"
+        f"`@Offers_official_nft_bot {offer_id}`\n\n"
         f"Или нажмите на кнопку ниже, чтобы отправить в этот чат для проверки.",
         parse_mode="Markdown",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
