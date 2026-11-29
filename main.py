@@ -97,7 +97,15 @@ async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт. Вы не авторизованы для использования этого бота.")
         return
-    await message.answer("Привет! Это бот для создания офферов. Нажми /create, чтобы создать оффер.")
+    await message.answer(
+        "👋 Добро пожаловать в NFT Offer Bot!\n\n"
+        "Здесь вы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
+        "📌 Что умеет бот:\n"
+        "• Создавать офферы с указанием цены\n"
+        "• Работать с валютой Stars ⭐ и Gram 💎\n"
+        "• Отправлять офферы через inline-режим\n\n"
+        "➡️ Нажмите /create, чтобы создать первый оффер."
+    )
 
 # --- 2. СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("create"))
@@ -105,7 +113,10 @@ async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт.")
         return
-    await message.answer("🔗 Шаг 1. Пришлите ссылку на NFT ")
+    await message.answer(
+        "🛠 Создание нового оффера\n\n"
+        "🔗 Шаг 1 из 3. Отправьте ссылку на NFT-подарок."
+    )
     await state.set_state(OfferStates.waiting_for_nft_link)
 
 @dp.message(OfferStates.waiting_for_nft_link)
@@ -118,7 +129,10 @@ async def process_nft_link(message: Message, state: FSMContext):
     nft_name = link.split('/')[-1]
     await state.update_data(nft_link=link, nft_name=nft_name)
     
-    await message.answer(f"✅ NFT: {nft_name} сохранен.\n\n💰 Шаг 2. Укажите сумму (например, 1500):")
+    await message.answer(
+        f"✅ NFT сохранён: {nft_name}\n\n"
+        f"💰 Шаг 2 из 3. Укажите сумму цифрами:"
+    )
     await state.set_state(OfferStates.waiting_for_price)
 
 @dp.message(OfferStates.waiting_for_price)
@@ -136,7 +150,10 @@ async def process_price(message: Message, state: FSMContext):
          InlineKeyboardButton(text="Gram 💎", callback_data="curr_gram")]
     ])
     
-    await message.answer("💱 Шаг 3. Выберите валюту:", reply_markup=keyboard)
+    await message.answer(
+        "💱 Шаг 3 из 3. Выберите валюту, в которой будет оплачен оффер:",
+        reply_markup=keyboard
+    )
     await state.set_state(OfferStates.waiting_for_currency)
 
 @dp.callback_query(OfferStates.waiting_for_currency, F.data.in_({"curr_stars", "curr_gram"}))
