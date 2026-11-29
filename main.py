@@ -13,11 +13,11 @@ from aiogram.types import (Message, InlineKeyboardMarkup, InlineKeyboardButton,
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 
-# ВАЖНО: Вставьте сюда ДВА ваших Telegram ID (узнать можно в @userinfobot)
+# ВАЖНО: Вставьте сюда ДВА ваших Telegram ID
 ADMIN_IDS = [1175566660, 6507451258] 
 
 if not BOT_TOKEN:
-    raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN в панели Railway.")
+    raise ValueError("Токен не найден!")
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
@@ -40,7 +40,6 @@ async def init_db():
                 is_bot_offer INTEGER DEFAULT 0
             )
         """)
-        # Автоматически добавляем колонку, если база была создана старой версией
         try:
             await db.execute("ALTER TABLE offers ADD COLUMN is_bot_offer INTEGER DEFAULT 0")
         except Exception:
@@ -118,7 +117,7 @@ async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт.")
         return
-    await state.update_data(is_bot_offer=0) # Обычный оффер
+    await state.update_data(is_bot_offer=0)
     await message.answer(
         "🛠 Создание нового оффера\n\n"
         "🔗 Шаг 1 из 3. Отправьте ссылку на NFT-подарок."
@@ -131,7 +130,7 @@ async def cmd_createbot(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт.")
         return
-    await state.update_data(is_bot_offer=1) # Оффер от бота
+    await state.update_data(is_bot_offer=1)
     await message.answer(
         "🤖 Создание оффера от имени @Offers_official_nft_bot\n\n"
         "🔗 Шаг 1 из 3. Отправьте ссылку на NFT-подарок."
@@ -207,10 +206,11 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ ---
+# --- 3. ИНЛАЙН-РЕЖИМ (Обновленный и защищенный от ошибок) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
+    logging.info(f"Получен инлайн-запрос: '{query}'")
 
     if not query.startswith("offer_"):
         await inline_query.answer([], cache_time=1, is_personal=True)
@@ -219,18 +219,25 @@ async def inline_offer_handler(inline_query: InlineQuery):
     try:
         offer_id = int(query.split("_")[1])
     except (IndexError, ValueError):
+        logging.error(f"Ошибка парсинга ID оффера из запроса: {query}")
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
 
-    async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute(
-            """SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.is_bot_offer 
-               FROM offers o WHERE o.id = ?""", 
-            (offer_id,)
-        )
-        row = await cursor.fetchone()
+    try:
+        async with aiosqlite.connect(DB_NAME) as db:
+            cursor = await db.execute(
+                """SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.is_bot_offer 
+                   FROM offers o WHERE o.id = ?""", 
+                (offer_id,)
+            )
+            row = await cursor.fetchone()
+    except Exception as e:
+        logging.error(f"Ошибка БД при инлайн-запросе: {e}")
+        await inline_query.answer([], cache_time=1, is_personal=True)
+        return
 
     if not row:
+        logging.warning(f"Оффер с ID {offer_id} не найден в БД.")
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
 
@@ -291,18 +298,21 @@ async def inline_offer_handler(inline_query: InlineQuery):
             ]
         ])
 
-    result = InlineQueryResultArticle(
-        id=str(offer_id),
-        title=f"{'🤖 Оффер от бота' if is_bot_offer else '🎁 Оффер от ' + creator_name}",
-        description=f"Цена: {price_str} | {nft_name}",
-        input_message_content=InputTextMessageContent(
-            message_text=offer_text,
-            parse_mode="Markdown" 
-        ),
-        reply_markup=keyboard
-    )
+    try:
+        result = InlineQueryResultArticle(
+            id=str(offer_id),
+            title=f"{'🤖 Оффер от бота' if is_bot_offer else '🎁 Оффер от ' + creator_name}",
+            description=f"Цена: {price_str} | {nft_name}",
+            input_message_content=InputTextMessageContent(
+                message_text=offer_text,
+                parse_mode="Markdown" 
+            ),
+            reply_markup=keyboard
+        )
 
-    await inline_query.answer([result], cache_time=1, is_personal=True)
+        await inline_query.answer([result], cache_time=1, is_personal=True)
+    except Exception as e:
+        logging.error(f"Ошибка при отправке инлайн-ответа: {e}")
 
 # --- 4. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
 @dp.callback_query(F.data.startswith("instruction_"))
@@ -348,7 +358,6 @@ async def decline_offer(callback: CallbackQuery):
 # --- ЗАПУСК ---
 async def main():
     await init_db()
-    # Сбрасываем старые сообщения, чтобы избежать ошибки Conflict при рестарте
     await bot.delete_webhook(drop_pending_updates=True)
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
