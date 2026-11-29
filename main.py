@@ -115,7 +115,7 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ (ИСПРАВЛЕНО: ВСЕГДА ПОКАЗЫВАЕМ ОФФЕР) ---
+# --- 3. ИНЛАЙН-РЕЖИМ ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
@@ -138,7 +138,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
         )
         row = await cursor.fetchone()
 
-    # ВАЖНО: Убрана проверка row[4] != 'pending'. Теперь оффер показывается всегда!
     if not row:
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
@@ -193,12 +192,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (КОРОТКИЙ ТЕКСТ) ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО: БЕЗ ДВОЙНОГО ANSWER) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
-    # СРАЗУ ОТВЕЧАЕМ, ЧТОБЫ КНОПКА НЕ ЗАВИСАЛА
-    await callback.answer()
-
+    # ВАЖНО: Мы НЕ вызываем пустой answer() перед этим!
+    # Показываем алерт сразу.
+    
     try:
         offer_id = callback.data.split("_")[1]
         
@@ -212,15 +211,15 @@ async def accept_offer(callback: CallbackQuery):
                 
             creator_id = row[0]
 
-        # КОРОТКИЙ ТЕКСТ (чтобы точно поместился в окно)
+        # КОРОТКИЙ ТЕКСТ (гарантированно помещается в лимит)
         rules_text = (
             "⚠️ ВНИМАНИЕ!\n\n"
             "1. Отправляйте NFT только этому пользователю.\n"
             "2. Не переходите в сторонние боты.\n"
-            "3. Нажмите кнопку ниже для перехода в профиль."
+            "3. Нажмите кнопку ниже для перехода."
         )
         
-        # ПОКАЗЫВАЕМ ИНСТРУКЦИЮ
+        # ПОКАЗЫВАЕМ ИНСТРУКЦИЮ (ЗДЕСЬ ОТВЕЧАЕМ ОДИН РАЗ)
         await callback.answer(text=rules_text, show_alert=True)
 
         # МЕНЯЕМ КНОПКИ НА ССЫЛКУ
@@ -236,6 +235,11 @@ async def accept_offer(callback: CallbackQuery):
 
     except Exception as e:
         logging.error(f"Ошибка в accept_offer: {e}")
+        # Если что-то пошло не так, пытаемся ответить, чтобы кнопка не зависла
+        try:
+            await callback.answer("Ошибка. Попробуйте еще раз.", show_alert=True)
+        except:
+            pass
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
 @dp.callback_query(F.data.startswith("decline_"))
