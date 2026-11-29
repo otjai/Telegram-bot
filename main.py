@@ -115,7 +115,7 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ ---
+# --- 3. ИНЛАЙН-РЕЖИМ (ИСПРАВЛЕНО: ВСЕГДА ПОКАЗЫВАЕМ ОФФЕР) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
@@ -138,6 +138,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
         )
         row = await cursor.fetchone()
 
+    # ВАЖНО: Убрана проверка row[4] != 'pending'. Теперь оффер показывается всегда!
     if not row:
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
