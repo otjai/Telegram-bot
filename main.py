@@ -41,7 +41,7 @@ async def init_db():
         """)
         try:
             await db.execute("ALTER TABLE offers ADD COLUMN is_bot_offer INTEGER DEFAULT 0")
-        except Exception:
+        except:
             pass
         await db.execute("""
             CREATE TABLE IF NOT EXISTS allowed_users (
@@ -51,8 +51,7 @@ async def init_db():
         await db.commit()
 
 async def is_allowed(user_id: int) -> bool:
-    if user_id in ADMIN_IDS:
-        return True
+    if user_id in ADMIN_IDS: return True
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT 1 FROM allowed_users WHERE user_id = ?", (user_id,))
         row = await cursor.fetchone()
@@ -63,41 +62,18 @@ class OfferStates(StatesGroup):
     waiting_for_price = State()
     waiting_for_currency = State()
 
-@dp.message(Command("allow"))
-async def cmd_allow(message: Message):
-    if message.from_user.id not in ADMIN_IDS: return
-    try:
-        target_id = int(message.text.split()[1])
-        async with aiosqlite.connect(DB_NAME) as db:
-            await db.execute("INSERT OR IGNORE INTO allowed_users (user_id) VALUES (?)", (target_id,))
-            await db.commit()
-        await message.answer(f"✅ Пользователь {target_id} добавлен.")
-    except:
-        await message.answer("❌ Формат: /allow 123456789")
-
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт.")
         return
-    await message.answer(
-        "👋 Добро пожаловать!\n\n"
-        "➡️ /create — обычный оффер.\n"
-        "➡️ /createbot — оффер от бота."
-    )
-
-@dp.message(Command("create"))
-async def cmd_create(message: Message, state: FSMContext):
-    if not await is_allowed(message.from_user.id): return
-    await state.update_data(is_bot_offer=0)
-    await message.answer("🔗 Шаг 1 из 3. Отправьте ссылку на NFT:")
-    await state.set_state(OfferStates.waiting_for_nft_link)
+    await message.answer("👋 Добро пожаловать!\n\n➡️ /createbot — создать оффер.")
 
 @dp.message(Command("createbot"))
 async def cmd_createbot(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id): return
     await state.update_data(is_bot_offer=1)
-    await message.answer("🤖 Создание оффера от бота.\n\n🔗 Шаг 1 из 3. Отправьте ссылку на NFT:")
+    await message.answer("🤖 Шаг 1 из 3. Отправьте ссылку на NFT-подарок:")
     await state.set_state(OfferStates.waiting_for_nft_link)
 
 @dp.message(OfferStates.waiting_for_nft_link)
@@ -130,13 +106,12 @@ async def process_price(message: Message, state: FSMContext):
 async def process_currency(callback: CallbackQuery, state: FSMContext):
     currency = "Stars" if callback.data == "curr_stars" else "Gram"
     data = await state.get_data()
-    is_bot_offer = data.get('is_bot_offer', 0)
     await state.clear()
 
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "INSERT INTO offers (creator_id, nft_link, nft_name, price, currency, is_bot_offer) VALUES (?, ?, ?, ?, ?, ?)",
-            (callback.from_user.id, data['nft_link'], data['nft_name'], data['price'], currency, is_bot_offer)
+            (callback.from_user.id, data['nft_link'], data['nft_name'], data['price'], currency, 1)
         )
         offer_id = cursor.lastrowid
         await db.commit()
@@ -144,27 +119,25 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text("✅ Оффер создан!")
     
     bot_info = await bot.get_me()
-    # Добавляем таймштамп (время), чтобы сломать кэш Telegram
+    # Генерируем уникальную команду с таймштампом (временем), чтобы сломать кэш
     timestamp = int(time.time())
     inline_command = f"@{bot_info.username} offer_{offer_id}_{timestamp}"
 
     await callback.message.answer(
         f"🎁 **Ваш оффер готов!**\n\n"
-        f"ID: `{offer_id}`\n"
-        f"Тип: {'🤖 От бота' if is_bot_offer else '👤 От вас'}\n\n"
-        f"Скопируйте команду и вставьте в чат:\n\n"
+        f"👉 **Скопируйте эту команду и отправьте в чат:**\n\n"
         f"`{inline_command}`\n\n"
-        f"*(Вставьте в поле ввода и подождите 1-2 сек)*",
+        f"*(Вставьте текст, подождите 1-2 секунды, и сверху появится карточка)*",
         parse_mode="Markdown"
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ (с поддержкой таймштампа) ---
+# --- ИНЛАЙН-РЕЖИМ ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     query = inline_query.query.strip()
     
-    # Проверяем формат offer_ID или offer_ID_TIMESTAMP
+    # Формат: offer_1_1712345678
     if not query.startswith("offer_"):
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
@@ -190,35 +163,23 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     nft_link, nft_name, price, currency, creator_id, is_bot_offer = row
     price_formatted = int(price) if price.is_integer() else price
-    price_str = f"{price_formatted}{'⭐Stars' if currency == 'Stars' else '💎Gram'}"
 
-    creator_name = "Пользователь"
-    try:
-        creator = await bot.get_chat(creator_id)
-        if creator.username: creator_name = f"@{creator.username}"
-        elif creator.first_name: creator_name = creator.first_name
-    except: pass 
-
-    if is_bot_offer:
-        offer_text = f"📦 Отправьте {nft_name} получателю @Offers_official_nft_bot и {price_formatted}⭐ автоматически пополнятся на Ваш аккаунт."
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=f"⭐ Забрать {price_formatted}", callback_data=f"claim_bot_{offer_id}")],
-            [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
-        ])
-    else:
-        offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n\n🔗 Ссылка:\n{nft_link}"
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}"),
-             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")]
-        ])
+    offer_text = f"📦 Отправьте {nft_name} получателю @Offers_official_nft_bot и {price_formatted}⭐ автоматически пополнятся на Ваш аккаунт."
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"⭐ Забрать {price_formatted}", callback_data=f"claim_bot_{offer_id}")],
+        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
+    ])
 
     result = InlineQueryResultArticle(
         id=str(offer_id),
-        title=f"{'🤖 Оффер от бота' if is_bot_offer else '🎁 Оффер от ' + creator_name}",
-        description=f"Цена: {price_str} | {nft_name}",
+        title=f"🤖 Оффер на {price_formatted}⭐",
+        description=f"NFT: {nft_name}",
         input_message_content=InputTextMessageContent(message_text=offer_text, parse_mode="Markdown"),
         reply_markup=keyboard
     )
+    
+    # Отправляем ответ
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
 @dp.callback_query(F.data.startswith("instruction_"))
@@ -228,17 +189,6 @@ async def instruction_offer(callback: CallbackQuery):
 @dp.callback_query(F.data.startswith("claim_bot_"))
 async def claim_bot_offer(callback: CallbackQuery):
     await callback.answer(text="Условия сделки не выполнены, после передачи NFT и звезды автоматически перечисляются вам", show_alert=True)
-
-@dp.callback_query(F.data.startswith("decline_"))
-async def decline_offer(callback: CallbackQuery):
-    await callback.answer("Отклонено.")
-    try:
-        offer_id = callback.data.split("_")[1]
-        async with aiosqlite.connect(DB_NAME) as db:
-            await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
-            await db.commit()
-        await callback.message.delete()
-    except: pass
 
 async def main():
     await init_db()
