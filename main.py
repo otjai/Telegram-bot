@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 import re
-import time
 import aiosqlite
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -16,8 +15,6 @@ from aiogram.types import (
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-
-# ВАЖНО: Вставьте сюда ДВА ваших Telegram ID (узнать можно в @userinfobot)
 ADMIN_IDS = [1175566660, 6507451258] 
 
 if not BOT_TOKEN:
@@ -44,7 +41,6 @@ async def init_db():
                 is_bot_offer INTEGER DEFAULT 0
             )
         """)
-        # Добавляем колонку, если база старая
         try:
             await db.execute("ALTER TABLE offers ADD COLUMN is_bot_offer INTEGER DEFAULT 0")
         except Exception:
@@ -98,7 +94,7 @@ async def cmd_deny(message: Message):
     except (IndexError, ValueError):
         await message.answer("❌ Ошибка! Используйте формат: /deny 123456789")
 
-# --- СТАРТ ---
+# --- 1. СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
@@ -115,7 +111,7 @@ async def cmd_start(message: Message):
         "➡️ /createbot — создать красивый оффер с картинкой."
     )
 
-# --- 1. СТАРЫЙ ОФФЕР (/create) ---
+# --- 2. СТАРЫЙ ОФФЕР (/create) ---
 @dp.message(Command("create"))
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
@@ -128,7 +124,7 @@ async def cmd_create(message: Message, state: FSMContext):
     )
     await state.set_state(OfferStates.waiting_for_nft_link)
 
-# --- 2. НОВЫЙ ОФФЕР С КАРТИНКОЙ (/createbot) ---
+# --- 3. НОВЫЙ ОФФЕР С КАРТИНКОЙ (/createbot) ---
 @dp.message(Command("createbot"))
 async def cmd_createbot(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
@@ -200,8 +196,6 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text("✅ Оффер создан!")
     
     bot_info = await bot.get_me()
-    
-    # Генерируем команду (без таймстампа, чтобы работало как в старом коде)
     inline_command = f"@{bot_info.username} offer_{offer_id}"
 
     await callback.message.answer(
@@ -214,10 +208,10 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- 3. ИНЛАЙН-РЕЖИМ ---
+# --- 4. ИНЛАЙН-РЕЖИМ (ИСПРАВЛЕНО) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
-    # Очищаем от пробелов и переносов
+    # Очищаем от пробелов и невидимых символов
     query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
 
     match = re.fullmatch(r'offer_(\d+)', query)
@@ -254,7 +248,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     price_str = f"{price_formatted}{currency_formatted}"
 
-    # Получаем имя создателя
+    # Получаем имя создателя (общее для обеих карточек)
     creator_name = "Пользователь"
     try:
         creator = await bot.get_chat(creator_id)
@@ -265,6 +259,9 @@ async def inline_offer_handler(inline_query: InlineQuery):
     except Exception:
         pass 
 
+    # Ссылка на профиль создателя (нужна для обеих карточек)
+    creator_profile_link = f"tg://user?id={creator_id}"
+
     # --- ЕСЛИ ЭТО СТАРЫЙ ОФФЕР (/create) ---
     if is_bot_offer == 0:
         offer_text = (
@@ -272,8 +269,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
             f"{price_str} за ваш уникальный подарок\n\n"
             f"🔗 Ссылка на подарок:\n{nft_link}"
         )
-
-        creator_profile_link = f"tg://user?id={creator_id}"
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [
@@ -299,7 +294,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
         return
 
     # --- ЕСЛИ ЭТО НОВЫЙ ОФФЕР (/createbot) ---
-    encoded_name = nft_name.split('-')[0] # Берем только название
+    encoded_name = nft_name.split('-')[0]
     photo_url = f"https://ui-avatars.com/api/?name={encoded_name}&background=4a148c&color=fff&size=512&font-size=0.33"
     
     offer_text = (
@@ -310,7 +305,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
     )
     
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📤 Передать", url=creator_profile_link)], # Или callback, если нужна логика
+        [InlineKeyboardButton(text="📤 Передать", url=creator_profile_link)],
         [InlineKeyboardButton(text=f"⭐ Забрать {price_formatted}", callback_data=f"claim_{offer_id}")]
     ])
 
@@ -326,18 +321,18 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=0, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
+# --- 5. ОБРАБОТКА КНОПКИ "ИНСТРУКЦИЯ" ---
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
     instructions = (
         "📖 ИНСТРУКЦИЯ:\n\n"
         "1. Жмите «Принять», чтобы перейти в профиль.\n"
         "2. Нажмите «Три точки» -> «Отправить подарок», выберите NFT из оффера.\n"
-        "3. После отправки вы получите Stars или Gram."
+        "3. После отправки NFT, ваш баланс автоматически пополнится Stars или Gram."
     )
     await callback.answer(text=instructions, show_alert=True)
 
-# --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" (УДАЛЕНИЕ СООБЩЕНИЯ) ---
+# --- 6. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" (УДАЛЕНИЕ СООБЩЕНИЯ) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     await callback.answer("Вы отклонили оффер.")
@@ -357,7 +352,7 @@ async def decline_offer(callback: CallbackQuery):
     except Exception as e:
         logging.error(f"Ошибка в decline_offer: {e}")
 
-# --- ОБРАБОТКА КНОПКИ "ЗАБРАТЬ" (ДЛЯ /createbot) ---
+# --- 7. ОБРАБОТКА КНОПКИ "ЗАБРАТЬ" (ДЛЯ /createbot) ---
 @dp.callback_query(F.data.startswith("claim_"))
 async def claim_offer(callback: CallbackQuery):
     await callback.answer(text="Условия сделки не выполнены, после передачи NFT звезды автоматически перечисляются вам", show_alert=True)
