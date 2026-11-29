@@ -5,7 +5,7 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
+from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, User
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -20,8 +20,10 @@ dp = Dispatcher()
 class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
     waiting_for_price = State()
+    waiting_for_currency = State()
 
 # --- ХРАНИЛИЩЕ В ПАМЯТИ ---
+# Теперь храним больше данных: {user_id: {'link': ..., 'price': ..., 'currency': ...}}
 user_offers = {}
 
 # 1. Команда /start
@@ -51,13 +53,11 @@ async def process_nft_link(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Отправьте ссылку формата: https://t.me/nft/Название-Номер")
         return
 
-    # Сохраняем ссылку во временное хранилище
     await state.update_data(nft_link=link)
-    
-    await message.answer("💰 Шаг 2. Введите цену в TON (просто число, например: 5.5):")
+    await message.answer("💰 Шаг 2. Введите цену (просто число, например: 8.888):")
     await state.set_state(OfferStates.waiting_for_price)
 
-# 4. Обработка цены и создание оффера
+# 4. Обработка цены и выбор валюты
 @dp.message(OfferStates.waiting_for_price)
 async def process_price(message: Message, state: FSMContext):
     price_text = message.text.strip().replace(',', '.')
@@ -68,41 +68,96 @@ async def process_price(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Введите цену числом (например: 5 или 5.5)")
         return
 
-    # Получаем сохраненную ссылку
+    await state.update_data(price=price)
+    
+    # Кнопки выбора валюты
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="💎 TON", callback_data="curr_TON"),
+            InlineKeyboardButton(text="⭐ Stars", callback_data="curr_Stars")
+        ]
+    ])
+    
+    await message.answer("💱 Шаг 3. Выберите валюту для оплаты:", reply_markup=keyboard)
+    await state.set_state(OfferStates.waiting_for_currency)
+
+# 5. Обработка выбора валюты и финальный вывод оффера
+@dp.callback_query(OfferStates.waiting_for_currency, F.data.startswith("curr_"))
+async def process_currency(callback: CallbackQuery, state: FSMContext):
+    currency = callback.data.split("_")[1] # Получаем "TON" или "Stars"
+    
     data = await state.get_data()
     nft_link = data.get('nft_link')
+    price = data.get('price')
     
-    user_id = message.from_user.id
-    user_offers[user_id] = {'link': nft_link, 'price': price}
+    user_id = callback.from_user.id
+    
+    # Сохраняем оффер в память (включая ID отправителя для профиля)
+    user_offers[user_id] = {
+        'link': nft_link, 
+        'price': price, 
+        'currency': currency,
+        'creator_id': user_id
+    }
     
     await state.clear()
+    
+    # Убираем кнопки выбора валюты из старого сообщения
+    await callback.message.edit_text("✅ Валюта выбрана. Формирую оффер...")
 
-    # Кнопки для оффера
+    # Кнопки для готового оффера
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Принять", callback_data="accept_offer"),
          InlineKeyboardButton(text="❌ Отклонить", callback_data="decline_offer")]
     ])
 
-    # Отправляем оффер с ценой, ссылкой и кнопками
-    # Ссылка автоматически развернется в карточку с картинкой!
-    await message.answer(
+    # Отправляем финальный оффер с картинкой
+    await callback.message.answer(
         f"🎁 **Новый оффер!**\n\n"
-        f"💰 **Цена:** {price} TON\n"
+        f"💰 **Цена:** {price} {currency}\n"
         f"🔗 **Предмет:**\n{nft_link}",
         reply_markup=keyboard,
         parse_mode="Markdown"
     )
 
-# 5. Обработка кнопок "Принять / Отклонить"
-@dp.callback_query(F.data.in_({"accept_offer", "decline_offer"}))
-async def handle_offer_buttons(callback: CallbackQuery):
-    action = "Принят" if callback.data == "accept_offer" else "Отклонен"
+# 6. Обработка кнопки "Принять" (Перенаправление в профиль)
+@dp.callback_query(F.data == "accept_offer")
+async def accept_offer(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    offer = user_offers.get(user_id)
+
+    if not offer:
+        await callback.answer("Оффер не найден или устарел.", show_alert=True)
+        return
+
+    creator_id = offer['creator_id']
     
-    # Убираем кнопки после нажатия, чтобы не нажимали дважды
+    # Формируем ссылку на профиль создателя (отправителя)
+    # Формат: tg://user?id=123456789 (работает внутри Telegram)
+    creator_profile_link = f"tg://user?id={creator_id}"
+
+    # Убираем старые кнопки
     await callback.message.edit_reply_markup(reply_markup=None)
     
-    await callback.message.answer(f"Статус оффера: **{action}** ✅")
-    await callback.answer(f"Вы {action.lower()}и оффер!")
+    # Отправляем сообщение с инструкцией и ссылкой на профиль
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="👤 Перейти в профиль отправителя", url=creator_profile_link)]
+    ])
+    
+    await callback.message.answer(
+        f"✅ **Вы приняли оффер!**\n\n"
+        f"Чтобы завершить сделку, перейдите в профиль отправителя и нажмите «Отправить подарок».\n"
+        f"Ссылка на профиль: {creator_profile_link}",
+        reply_markup=keyboard
+    )
+    await callback.answer("Оффер принят!")
+
+# 7. Обработка кнопки "Отклонить"
+@dp.callback_query(F.data == "decline_offer")
+async def decline_offer(callback: CallbackQuery):
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer("❌ Вы отклонили оффер.")
+    await callback.answer("Оффер отклонен")
 
 # --- ЗАПУСК ---
 async def main():
