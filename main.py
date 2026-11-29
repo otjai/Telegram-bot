@@ -138,8 +138,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
         )
         row = await cursor.fetchone()
 
-    # ВАЖНО: Мы убрали проверку статуса `pending`, чтобы оффер всегда
-    # отображался в инлайне, даже если его уже нажимали.
     if not row:
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
@@ -194,10 +192,10 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО: ВСЕГДА ИНСТРУКЦИЯ) ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
-    # СРАЗУ отвечаем на колбэк, чтобы кнопка не зависла
+    # 1. МГНОВЕННО отвечаем на колбэк, чтобы кнопка не зависала
     await callback.answer()
 
     offer_id = callback.data.split("_")[1]
@@ -207,20 +205,19 @@ async def accept_offer(callback: CallbackQuery):
         row = await cursor.fetchone()
         
         if not row:
-            # Если оффер удален, но кнопка осталась
             await callback.answer("Оффер больше не существует.", show_alert=True)
             return
             
         creator_id = row[0]
         status = row[1]
 
-    # Если статус 'pending' - меняем на 'accepted', если 'accepted' - ничего не делаем
+    # Если статус 'pending' - меняем на 'accepted' в БД (для статистики)
     if status == 'pending':
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
             await db.commit()
 
-    # ТЕКСТ ИНСТРУКЦИИ (всплывающее окно)
+    # 2. ПОКАЗЫВАЕМ ИНСТРУКЦИЮ (Алерт)
     rules_text = (
         "⚠️ ЧТОБЫ ВАС НЕ ОБМАНУЛИ, СЛЕДУЙТЕ ПРАВИЛАМ:\n\n"
         "1️⃣ Убедитесь, что вы отправляете NFT именно ему, а не кому-либо другому.\n"
@@ -228,25 +225,29 @@ async def accept_offer(callback: CallbackQuery):
         "3️⃣ Нажмите кнопку ниже, чтобы передать NFT за плату, указанную в оффере."
     )
     
-    # Показываем всплывающее окно (Alert)
+    # ПОКАЗЫВАЕМ АЛЕРТ (это не блокирует кнопку)
     await callback.answer(text=rules_text, show_alert=True)
 
-    # ПЫТАЕМСЯ ЗАМЕНИТЬ КНОПКИ НА ССЫЛКУ В ПРОФИЛЬ
+    # 3. ПЫТАЕМСЯ ЗАМЕНИТЬ КНОПКИ (только если это наше сообщение)
     creator_profile_link = f"tg://user?id={creator_id}"
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+    new_keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👤 Перейти в профиль продавца", url=creator_profile_link)]
     ])
     
     try:
-        # Меняем кнопки. Обернуто в try, чтобы не было ошибки, если сообщение нельзя редактировать.
-        await callback.message.edit_reply_markup(reply_markup=keyboard)
-    except Exception:
-        pass # Если не получилось - просто идем дальше (кнопка уже была нажата, окно показано)
+        # Если сообщение отправлено самим ботом — кнопки поменяются.
+        # Если это инлайн-сообщение в чужом чате — выскочит ошибка, 
+        # но мы ее проигнорируем (кнопка уже была нажата, инструкция показана).
+        await callback.message.edit_reply_markup(reply_markup=new_keyboard)
+    except Exception as e:
+        # Игнорируем ошибку, чтобы кнопка не зависала
+        logging.warning(f"Не удалось изменить кнопки (это нормально для инлайн-сообщений): {e}")
+        pass
 
-# --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
+# --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" (ИСПРАВЛЕНО) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
-    # СРАЗУ отвечаем на колбэк
+    # 1. МГНОВЕННО отвечаем на колбэк
     await callback.answer("Вы отклонили оффер.", show_alert=True)
 
     offer_id = callback.data.split("_")[1]
@@ -258,22 +259,19 @@ async def decline_offer(callback: CallbackQuery):
         if not row:
             return
 
-        # Если оффер уже обработан, ничего не меняем
+        # Если оффер уже обработан, просто выходим (кнопка все равно уже нажалась)
         if row[0] != 'pending':
-             try:
-                 await callback.message.edit_reply_markup(reply_markup=None)
-             except:
-                 pass
              return
 
         # Меняем статус на 'declined'
         await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
         await db.commit()
 
-    # Убираем кнопки
+    # 2. ПЫТАЕМСЯ УБРАТЬ КНОПКИ (только если можем)
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
-    except:
+    except Exception as e:
+        logging.warning(f"Не удалось убрать кнопки: {e}")
         pass
 
 # --- ЗАПУСК ---
