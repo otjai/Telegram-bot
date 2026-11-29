@@ -138,7 +138,9 @@ async def inline_offer_handler(inline_query: InlineQuery):
         )
         row = await cursor.fetchone()
 
-    if not row or row[4] != 'pending':
+    # ВАЖНО: Мы убрали проверку статуса `pending`, чтобы оффер всегда
+    # отображался в инлайне, даже если его уже нажимали.
+    if not row:
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
 
@@ -192,33 +194,33 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО) ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО: ВСЕГДА ИНСТРУКЦИЯ) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
+    # СРАЗУ отвечаем на колбэк, чтобы кнопка не зависла
+    await callback.answer()
+
     offer_id = callback.data.split("_")[1]
     
-    # Получаем данные оффера
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT creator_id, status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         
         if not row:
-            await callback.answer("Оффер не найден.", show_alert=True)
+            # Если оффер удален, но кнопка осталась
+            await callback.answer("Оффер больше не существует.", show_alert=True)
             return
             
         creator_id = row[0]
         status = row[1]
 
-    # ВАЖНО: Здесь мы УБРАЛИ проверку на статус != 'pending'.
-    # Теперь бот всегда показывает инструкцию, даже если оффер уже был обработан.
-
-    # Если статус 'pending' - меняем его на 'accepted' в БД
+    # Если статус 'pending' - меняем на 'accepted', если 'accepted' - ничего не делаем
     if status == 'pending':
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
             await db.commit()
 
-    # 1. ПОКАЗЫВАЕМ ВСПЛЫВАЮЩЕЕ ОКНО С ПРАВИЛАМИ
+    # ТЕКСТ ИНСТРУКЦИИ (всплывающее окно)
     rules_text = (
         "⚠️ ЧТОБЫ ВАС НЕ ОБМАНУЛИ, СЛЕДУЙТЕ ПРАВИЛАМ:\n\n"
         "1️⃣ Убедитесь, что вы отправляете NFT именно ему, а не кому-либо другому.\n"
@@ -226,26 +228,27 @@ async def accept_offer(callback: CallbackQuery):
         "3️⃣ Нажмите кнопку ниже, чтобы передать NFT за плату, указанную в оффере."
     )
     
-    # Вызываем всплывающее окно (Alert)
+    # Показываем всплывающее окно (Alert)
     await callback.answer(text=rules_text, show_alert=True)
 
-    # 2. ПЫТАЕМСЯ ЗАМЕНИТЬ КНОПКИ НА ССЫЛКУ В ПРОФИЛЬ
+    # ПЫТАЕМСЯ ЗАМЕНИТЬ КНОПКИ НА ССЫЛКУ В ПРОФИЛЬ
     creator_profile_link = f"tg://user?id={creator_id}"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👤 Перейти в профиль продавца", url=creator_profile_link)]
     ])
     
     try:
-        # Меняем кнопки "Принять/Отклонить" на одну кнопку перехода
+        # Меняем кнопки. Обернуто в try, чтобы не было ошибки, если сообщение нельзя редактировать.
         await callback.message.edit_reply_markup(reply_markup=keyboard)
     except Exception:
-        # Если сообщение нельзя отредактировать (например, оно в чужом чате), 
-        # ничего не делаем, чтобы не спамить в личку.
-        pass
+        pass # Если не получилось - просто идем дальше (кнопка уже была нажата, окно показано)
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
+    # СРАЗУ отвечаем на колбэк
+    await callback.answer("Вы отклонили оффер.", show_alert=True)
+
     offer_id = callback.data.split("_")[1]
     
     async with aiosqlite.connect(DB_NAME) as db:
@@ -253,26 +256,21 @@ async def decline_offer(callback: CallbackQuery):
         row = await cursor.fetchone()
         
         if not row:
-            await callback.answer("Оффер не найден.", show_alert=True)
             return
 
-        # Если оффер уже обработан, просто убираем кнопки
+        # Если оффер уже обработан, ничего не меняем
         if row[0] != 'pending':
-             await callback.answer("Этот оффер уже был обработан.", show_alert=True)
              try:
                  await callback.message.edit_reply_markup(reply_markup=None)
              except:
                  pass
              return
 
-        # Если оффер активен - меняем статус на 'declined'
+        # Меняем статус на 'declined'
         await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
         await db.commit()
 
-    # Показываем алерт об отказе
-    await callback.answer("Вы отклонили оффер.", show_alert=True)
-
-    # Убираем кнопки из сообщения
+    # Убираем кнопки
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
     except:
