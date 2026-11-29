@@ -192,11 +192,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ВСПЛЫВАЮЩЕЕ ОКНО) ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
     
+    # Получаем данные оффера
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT creator_id, status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
@@ -208,15 +209,14 @@ async def accept_offer(callback: CallbackQuery):
         creator_id = row[0]
         status = row[1]
 
-        # Если оффер уже был обработан
-        if status != 'pending':
-            await callback.answer("Этот оффер уже был обработан.", show_alert=True)
-            return
+    # ВАЖНО: Здесь мы УБРАЛИ проверку на статус != 'pending'.
+    # Теперь бот всегда показывает инструкцию, даже если оффер уже был обработан.
 
-    # Меняем статус в БД на "accepted" СРАЗУ
-    async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
-        await db.commit()
+    # Если статус 'pending' - меняем его на 'accepted' в БД
+    if status == 'pending':
+        async with aiosqlite.connect(DB_NAME) as db:
+            await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
+            await db.commit()
 
     # 1. ПОКАЗЫВАЕМ ВСПЛЫВАЮЩЕЕ ОКНО С ПРАВИЛАМИ
     rules_text = (
@@ -226,7 +226,7 @@ async def accept_offer(callback: CallbackQuery):
         "3️⃣ Нажмите кнопку ниже, чтобы передать NFT за плату, указанную в оффере."
     )
     
-    # Это покажет всплывающее окно (Alert) поверх чата
+    # Вызываем всплывающее окно (Alert)
     await callback.answer(text=rules_text, show_alert=True)
 
     # 2. ПЫТАЕМСЯ ЗАМЕНИТЬ КНОПКИ НА ССЫЛКУ В ПРОФИЛЬ
@@ -236,11 +236,11 @@ async def accept_offer(callback: CallbackQuery):
     ])
     
     try:
-        # Пытаемся отредактировать сообщение, оставляя только кнопку перехода
+        # Меняем кнопки "Принять/Отклонить" на одну кнопку перехода
         await callback.message.edit_reply_markup(reply_markup=keyboard)
     except Exception:
-        # Если сообщение в чужом чате (инлайн), ничего не отправляем в личку,
-        # так как вы просили просто показывать окно.
+        # Если сообщение нельзя отредактировать (например, оно в чужом чате), 
+        # ничего не делаем, чтобы не спамить в личку.
         pass
 
 # --- 5. ОБРАБОТКА КНОПКИ "ОТКЛОНИТЬ" ---
@@ -252,21 +252,27 @@ async def decline_offer(callback: CallbackQuery):
         cursor = await db.execute("SELECT status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         
-        if not row or row[0] != 'pending':
-            await callback.answer("Этот оффер уже был обработан.", show_alert=True)
-            try:
-                await callback.message.edit_reply_markup(reply_markup=None)
-            except:
-                pass
+        if not row:
+            await callback.answer("Оффер не найден.", show_alert=True)
             return
 
+        # Если оффер уже обработан, просто убираем кнопки
+        if row[0] != 'pending':
+             await callback.answer("Этот оффер уже был обработан.", show_alert=True)
+             try:
+                 await callback.message.edit_reply_markup(reply_markup=None)
+             except:
+                 pass
+             return
+
+        # Если оффер активен - меняем статус на 'declined'
         await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
         await db.commit()
 
     # Показываем алерт об отказе
     await callback.answer("Вы отклонили оффер.", show_alert=True)
 
-    # Убираем кнопки из сообщения (если это возможно)
+    # Убираем кнопки из сообщения
     try:
         await callback.message.edit_reply_markup(reply_markup=None)
     except:
