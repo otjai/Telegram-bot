@@ -192,12 +192,9 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ИСПРАВЛЕНО: БЕЗ ДВОЙНОГО ANSWER) ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
-    # ВАЖНО: Мы НЕ вызываем пустой answer() перед этим!
-    # Показываем алерт сразу.
-    
     try:
         offer_id = callback.data.split("_")[1]
         
@@ -211,7 +208,7 @@ async def accept_offer(callback: CallbackQuery):
                 
             creator_id = row[0]
 
-        # КОРОТКИЙ ТЕКСТ (гарантированно помещается в лимит)
+        # 1. Текст инструкции (всплывающее окно)
         rules_text = (
             "⚠️ ВНИМАНИЕ!\n\n"
             "1. Отправляйте NFT только этому пользователю.\n"
@@ -219,25 +216,35 @@ async def accept_offer(callback: CallbackQuery):
             "3. Нажмите кнопку ниже для перехода."
         )
         
-        # ПОКАЗЫВАЕМ ИНСТРУКЦИЮ (ЗДЕСЬ ОТВЕЧАЕМ ОДИН РАЗ)
         await callback.answer(text=rules_text, show_alert=True)
 
-        # МЕНЯЕМ КНОПКИ НА ССЫЛКУ
+        # 2. Ссылка и кнопка для перехода
         creator_profile_link = f"tg://user?id={creator_id}"
         new_keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👤 Перейти в профиль", url=creator_profile_link)]
         ])
         
+        # 3. Пытаемся заменить кнопки в исходном сообщении
         try:
             await callback.message.edit_reply_markup(reply_markup=new_keyboard)
-        except Exception:
-            pass
+        except Exception as e:
+            logging.warning(f"Не удалось изменить кнопки в сообщении: {e}")
+            
+            # СТРАХОВКА: Если сообщение нельзя отредактировать (инлайн в чужом чате),
+            # отправляем кнопку пользователю в личку.
+            try:
+                await bot.send_message(
+                    chat_id=callback.from_user.id,
+                    text="👇 Нажмите кнопку ниже, чтобы перейти в профиль продавца и отправить подарок:",
+                    reply_markup=new_keyboard
+                )
+            except Exception as send_err:
+                logging.error(f"Не удалось отправить кнопку в личку: {send_err}")
 
     except Exception as e:
         logging.error(f"Ошибка в accept_offer: {e}")
-        # Если что-то пошло не так, пытаемся ответить, чтобы кнопка не зависла
         try:
-            await callback.answer("Ошибка. Попробуйте еще раз.", show_alert=True)
+            await callback.answer("Произошла ошибка. Попробуйте еще раз.", show_alert=True)
         except:
             pass
 
