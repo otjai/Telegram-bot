@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -7,7 +8,11 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 
 # --- НАСТРОЙКИ ---
-BOT_TOKEN = "ВАШ_ТОКЕН_ЗДЕСЬ"  # Вставьте ваш токен
+# Берем токен из переменной окружения Railway (которую нужно создать в панели)
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+
+if not BOT_TOKEN:
+    raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN в панели Railway.")
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
@@ -18,7 +23,6 @@ class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
 
 # --- ХРАНИЛИЩЕ В ПАМЯТИ (вместо базы данных) ---
-# Здесь будут храниться ссылки: {user_id: "ссылка"}
 user_nft_links = {}
 
 # 1. Команда /start
@@ -39,7 +43,7 @@ async def cmd_create(message: Message, state: FSMContext):
     )
     await state.set_state(OfferStates.waiting_for_nft_link)
 
-# 3. Обработка ссылки (Ваша мысль)
+# 3. Обработка ссылки
 @dp.message(OfferStates.waiting_for_nft_link)
 async def process_nft_link(message: Message, state: FSMContext):
     link = message.text.strip()
@@ -52,27 +56,27 @@ async def process_nft_link(message: Message, state: FSMContext):
         )
         return
 
-    # Сохраняем ссылку в памяти (словаре)
+    # Сохраняем ссылку в памяти
     user_id = message.from_user.id
     user_nft_links[user_id] = link
 
     await state.clear()
 
-    # Создаем кнопку для имитации отправки
+    # Кнопка для проверки
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📤 Проверить, как выглядит оффер", callback_data="send_offer")]
+        [InlineKeyboardButton(text="📤 Проверить оффер", callback_data="send_offer")]
     ])
 
-    # Отправляем сообщение со ссылкой. Telegram САМ сделает превью с картинкой.
+    # Отправляем сообщение со ссылкой (Telegram сам подтянет картинку)
     await message.answer(
         f"✅ **Оффер сформирован!**\n"
-        f"Вот как он будет выглядеть у получателя:\n\n"
+        f"Вот как он будет выглядеть:\n\n"
         f"{link}",
         reply_markup=keyboard,
         parse_mode="Markdown"
     )
 
-# 4. Отправка оффера (Имитация)
+# 4. Имитация отправки оффера
 @dp.callback_query(F.data == "send_offer")
 async def send_offer(callback: CallbackQuery):
     user_id = callback.from_user.id
@@ -82,8 +86,6 @@ async def send_offer(callback: CallbackQuery):
         await callback.answer("Ссылка не найдена. Создайте оффер заново.", show_alert=True)
         return
 
-    # Отправляем ссылку. Благодаря тому, что это ссылка t.me/nft/..., 
-    # Telegram автоматически сгенерирует карточку с картинкой.
     await callback.message.answer(
         f"🎁 **Вам отправлен оффер!**\n\n"
         f"{link}",
@@ -93,7 +95,7 @@ async def send_offer(callback: CallbackQuery):
 
 # --- ЗАПУСК ---
 async def main():
-    print("Бот запущен...")
+    print("Бот успешно запущен и слушает Telegram...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
