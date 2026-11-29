@@ -192,7 +192,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
 
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
-# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ОТПРАВКА КНОПКИ В ЧАТ) ---
+# --- 4. ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" (ОКНО + КНОПКА В ЧАТ) ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     try:
@@ -208,7 +208,7 @@ async def accept_offer(callback: CallbackQuery):
                 
             creator_id = row[0]
 
-        # 1. Показываем всплывающее окно (Alert)
+        # 1. Вызываем всплывающее окно (Alert) с правилами
         rules_text = (
             "⚠️ ВНИМАНИЕ!\n\n"
             "1. Отправляйте NFT только этому пользователю.\n"
@@ -216,15 +216,16 @@ async def accept_offer(callback: CallbackQuery):
             "3. Нажмите ОК, чтобы получить кнопку перехода."
         )
         
+        # Это покажет окно
         await callback.answer(text=rules_text, show_alert=True)
 
-        # 2. ОТПРАВЛЯЕМ КНОПКУ ПРЯМО В ЧАТ (сразу под сообщением)
+        # 2. СРАЗУ ОТПРАВЛЯЕМ КНОПКУ ПРЯМО В ЧАТ
         creator_profile_link = f"tg://user?id={creator_id}"
         new_keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="👤 Перейти в профиль", url=creator_profile_link)]
+            [InlineKeyboardButton(text="👤 Перейти в профиль продавца", url=creator_profile_link)]
         ])
         
-        # Отправляем короткое сообщение с кнопкой прямо в тот чат, где нажали
+        # Отправляем сообщение в тот же чат, где нажали кнопку
         await callback.message.answer(
             text="👇 Нажмите кнопку ниже, чтобы перейти в профиль продавца:",
             reply_markup=new_keyboard
@@ -249,7 +250,12 @@ async def decline_offer(callback: CallbackQuery):
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
 
-        await callback.message.edit_reply_markup(reply_markup=None)
+        # Пытаемся убрать кнопки из сообщения
+        try:
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
+            
     except Exception as e:
         logging.error(f"Ошибка в decline_offer: {e}")
 
