@@ -1,15 +1,18 @@
 import asyncio
 import logging
 import os
+import re
 import time
 import aiosqlite
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import (Message, InlineKeyboardMarkup, InlineKeyboardButton, 
-                           CallbackQuery, InlineQuery, InlineQueryResultArticle, 
-                           InputTextMessageContent)
+from aiogram.types import (
+    Message, InlineKeyboardMarkup, InlineKeyboardButton, 
+    CallbackQuery, InlineQuery, InlineQueryResultArticle, 
+    InputTextMessageContent
+)
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -21,7 +24,6 @@ if not BOT_TOKEN:
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
-
 DB_NAME = "offers.db"
 
 # --- БАЗА ДАННЫХ ---
@@ -41,27 +43,28 @@ async def init_db():
         """)
         try:
             await db.execute("ALTER TABLE offers ADD COLUMN is_bot_offer INTEGER DEFAULT 0")
-        except:
+        except Exception:
             pass
         await db.execute("""
-            CREATE TABLE IF NOT EXISTS allowed_users (
-                user_id INTEGER PRIMARY KEY
-            )
+            CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY)
         """)
         await db.commit()
 
 async def is_allowed(user_id: int) -> bool:
-    if user_id in ADMIN_IDS: return True
+    if user_id in ADMIN_IDS: 
+        return True
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT 1 FROM allowed_users WHERE user_id = ?", (user_id,))
         row = await cursor.fetchone()
         return row is not None
 
+# --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
     waiting_for_price = State()
     waiting_for_currency = State()
 
+# --- ОБРАБОТЧИКИ КОМАНД ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
@@ -71,7 +74,8 @@ async def cmd_start(message: Message):
 
 @dp.message(Command("createbot"))
 async def cmd_createbot(message: Message, state: FSMContext):
-    if not await is_allowed(message.from_user.id): return
+    if not await is_allowed(message.from_user.id): 
+        return
     await state.update_data(is_bot_offer=1)
     await message.answer("🤖 Шаг 1 из 3. Отправьте ссылку на NFT-подарок:")
     await state.set_state(OfferStates.waiting_for_nft_link)
@@ -119,7 +123,6 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text("✅ Оффер создан!")
     
     bot_info = await bot.get_me()
-    # Генерируем уникальную команду с таймштампом (временем), чтобы сломать кэш
     timestamp = int(time.time())
     inline_command = f"@{bot_info.username} offer_{offer_id}_{timestamp}"
 
@@ -132,22 +135,19 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ИНЛАЙН-РЕЖИМ ---
+# --- ИНЛАЙН-РЕЖИМ (ИСПРАВЛЕНО) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
-    query = inline_query.query.strip()
+    # 1. Очищаем от пробелов, переносов строк и невидимых символов
+    query = re.sub(r'\s+', '', inline_query.query).strip()
     
-    # Формат: offer_1_1712345678
-    if not query.startswith("offer_"):
+    # 2. Проверяем строго по регулярному выражению: offer_(цифры)_(цифры)
+    match = re.fullmatch(r'offer_(\d+)_(\d+)', query)
+    if not match:
         await inline_query.answer([], cache_time=1, is_personal=True)
         return
 
-    parts = query.split("_")
-    try:
-        offer_id = int(parts[1])
-    except (IndexError, ValueError):
-        await inline_query.answer([], cache_time=1, is_personal=True)
-        return
+    offer_id = int(match.group(1))
 
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
@@ -162,7 +162,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
         return
 
     nft_link, nft_name, price, currency, creator_id, is_bot_offer = row
-    price_formatted = int(price) if price.is_integer() else price
+    
+    # Безопасное форматирование цены (float может быть None или строкой в редких случаях)
+    try:
+        price_formatted = int(price) if float(price).is_integer() else price
+    except (ValueError, TypeError):
+        price_formatted = price
 
     offer_text = f"📦 Отправьте {nft_name} получателю @Offers_official_nft_bot и {price_formatted}⭐ автоматически пополнятся на Ваш аккаунт."
     
@@ -179,9 +184,9 @@ async def inline_offer_handler(inline_query: InlineQuery):
         reply_markup=keyboard
     )
     
-    # Отправляем ответ
     await inline_query.answer([result], cache_time=1, is_personal=True)
 
+# --- КОЛБЭКИ ---
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
     await callback.answer(text="📖 1. Жмите «Принять».\n2. «Отправить подарок».\n3. Получите Stars.", show_alert=True)
@@ -190,6 +195,7 @@ async def instruction_offer(callback: CallbackQuery):
 async def claim_bot_offer(callback: CallbackQuery):
     await callback.answer(text="Условия сделки не выполнены, после передачи NFT и звезды автоматически перечисляются вам", show_alert=True)
 
+# --- ЗАПУСК ---
 async def main():
     await init_db()
     await bot.delete_webhook(drop_pending_updates=True)
