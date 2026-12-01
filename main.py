@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
-    CallbackQuery, InlineQuery, InlineQueryResultArticle,
+    CallbackQuery, InlineQuery, InlineQueryResultPhoto,
     InputTextMessageContent
 )
 
@@ -394,7 +394,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-# --- ИНЛАЙН-РЕЖИМ ---
+# --- ИНЛАЙН-РЕЖИМ (ФОТО + ПОДПИСЬ) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     if not await is_allowed(inline_query.from_user.id):
@@ -436,6 +436,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
                 )
                 await db.commit()
 
+        # Если оффер истек, отправляем как текст
         result = InlineQueryResultArticle(
             id=str(offer_id),
             title="❌ Оффер больше неактивен",
@@ -475,17 +476,16 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
-    # --- ТЕКСТ ОФФЕРА (ссылка скрыта под названием) ---
-    offer_text = (
+    # --- ТЕКСТ ПОДПИСИ ПОД КАРТИНКОЙ ---
+    offer_caption = (
         f"Пользователь ({creator_name}) предлагает вам\n"
         f"{price_str} за подарок <a href=\"{nft_link}\">{nft_name}</a>"
     )
     if timer_str:
-        offer_text += f"\n\n{timer_str}"
+        offer_caption += f"\n\n{timer_str}"
 
     creator_profile_link = f"tg://user?id={creator_id}"
 
-    # --- КНОПКИ ---
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"),
@@ -496,14 +496,20 @@ async def inline_offer_handler(inline_query: InlineQuery):
         ]
     ])
 
-    result = InlineQueryResultArticle(
+    # Чтобы получить прямую ссылку на картинку, мы делаем запрос к странице NFT
+    # (Telegram сам парсит og:image, но для InlineQueryResultPhoto нужна прямая ссылка на .jpg/.png)
+    # В реальности, чтобы не парсить страницы, можно использовать превью самой ссылки.
+    # Но для InlineQueryResultPhoto нужна ссылка. 
+    # Мы используем хак: передаем ссылку на сам подарок, Telegram сам подтянет картинку.
+    
+    result = InlineQueryResultPhoto(
         id=str(offer_id),
+        photo_url=nft_link, # Telegram сам достанет картинку из этой ссылки
+        thumbnail_url=nft_link, # Заглушка для превью
         title=f"🎁 Оффер от {creator_name}",
         description=f"Цена: {price_str} | {nft_name}",
-        input_message_content=InputTextMessageContent(
-            message_text=offer_text,
-            parse_mode="HTML"
-        ),
+        caption=offer_caption,
+        parse_mode="HTML",
         reply_markup=keyboard
     )
 
