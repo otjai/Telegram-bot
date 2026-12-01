@@ -4,7 +4,7 @@ import os
 import re
 import time
 import aiosqlite
-from datetime import datetime, timedelta
+from datetime import datetime
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -101,10 +101,10 @@ async def cmd_allow(message: Message):
     parts = message.text.split()
     if len(parts) < 3:
         await message.answer(
-            "❌ Формат: `/allow <user_id> <дни>`\n"
-            "Дни: `1`, `30`, `365` или `0` (навсегда)\n"
-            "Пример: `/allow 123456789 30`",
-            parse_mode="Markdown"
+            "❌ Формат: <code>/allow &lt;user_id&gt; &lt;дни&gt;</code>\n"
+            "Дни: <code>1</code>, <code>30</code>, <code>365</code> или <code>0</code> (навсегда)\n"
+            "Пример: <code>/allow 123456789 30</code>",
+            parse_mode="HTML"
         )
         return
 
@@ -128,12 +128,12 @@ async def cmd_allow(message: Message):
         await db.commit()
 
     if days == 0:
-        text = f"✅ Пользователь {target_id} получил доступ **навсегда**."
+        text = f"✅ Пользователь {target_id} получил доступ <b>навсегда</b>."
     else:
         until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
-        text = f"✅ Пользователь {target_id} получил доступ на **{days} дн.** (до {until})."
+        text = f"✅ Пользователь {target_id} получил доступ на <b>{days} дн.</b> (до {until})."
 
-    await message.answer(text, parse_mode="Markdown")
+    await message.answer(text, parse_mode="HTML")
 
 
 @dp.message(Command("deny"))
@@ -169,7 +169,7 @@ async def cmd_access_info(message: Message):
 
     expires_at = row[0]
     if expires_at is None:
-        await message.answer("✅ У вас доступ **навсегда**.\n\n📩 Связь: @otjai", parse_mode="Markdown")
+        await message.answer("✅ У вас доступ <b>навсегда</b>.\n\n📩 Связь: @otjai", parse_mode="HTML")
         return
 
     now = int(time.time())
@@ -181,10 +181,10 @@ async def cmd_access_info(message: Message):
     left_days = (expires_at - now) // 86400
     left_hours = ((expires_at - now) % 86400) // 3600
     await message.answer(
-        f"✅ Доступ активен до **{until}**\n"
+        f"✅ Доступ активен до <b>{until}</b>\n"
         f"Осталось: {left_days} дн. {left_hours} ч.\n\n"
         f"📩 Связь: @otjai",
-        parse_mode="Markdown"
+        parse_mode="HTML"
     )
 
 
@@ -203,19 +203,19 @@ async def cmd_profile(message: Message):
             row = await cursor.fetchone()
 
         if not row:
-            access_text = "❌ Доступ отсутствует\nОплата у менеджера 👇 @otjai"
+            access_text = "❌ <b>Доступ отсутствует</b>\n<b>Оплата у менеджера 👇</b> @otjai"
         else:
             expires_at = row[0]
             if expires_at is None:
-                access_text = "✅ Доступ: **навсегда**"
+                access_text = "✅ Доступ: <b>навсегда</b>"
             elif expires_at <= int(time.time()):
-                access_text = "❌ Доступ истёк\nОплата у менеджера 👇 @otjai"
+                access_text = "❌ <b>Доступ истёк</b>\n<b>Оплата у менеджера 👇</b> @otjai"
             else:
                 until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
                 left = expires_at - int(time.time())
                 d, h = left // 86400, (left % 86400) // 3600
                 access_text = (
-                    f"✅ Доступ до **{until}**\n"
+                    f"✅ Доступ до <b>{until}</b>\n"
                     f"⏳ Осталось: {d} дн. {h} ч."
                 )
 
@@ -236,18 +236,18 @@ async def cmd_profile(message: Message):
         stats[status] = cnt
 
     text = (
-        f"👤 **Ваш профиль**\n\n"
-        f"🆔 ID: `{user_id}`\n\n"
+        f"👤 <b>Ваш профиль</b>\n\n"
+        f"🆔 ID: <code>{user_id}</code>\n\n"
         f"🔐 {access_text}\n\n"
-        f"📊 **Статистика офферов:**\n"
-        f"• Всего создано: **{total}**\n"
+        f"📊 <b>Статистика офферов:</b>\n"
+        f"• Всего создано: <b>{total}</b>\n"
         f"• Активных: {stats.get('pending', 0)}\n"
         f"• Принято: {stats.get('accepted', 0)}\n"
         f"• Отклонено: {stats.get('declined', 0)}\n"
         f"• Истекло: {stats.get('expired', 0)}\n\n"
         f"📩 Связь: @otjai"
     )
-    await message.answer(text, parse_mode="Markdown")
+    await message.answer(text, parse_mode="HTML")
 
 
 # --- СТАРТ ---
@@ -255,8 +255,8 @@ async def cmd_profile(message: Message):
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
         await message.answer(
-            "❌ Доступ закрыт. Оплата у менеджера 👇\n\n"
-            "📩 Связь: @otjai"
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n\n📩 Связь: @otjai",
+            parse_mode="HTML"
         )
         return
     await message.answer(
@@ -278,8 +278,8 @@ async def cmd_start(message: Message):
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer(
-            "❌ Доступ закрыт. Оплата у менеджера 👇\n\n"
-            "📩 Связь: @otjai"
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n\n📩 Связь: @otjai",
+            parse_mode="HTML"
         )
         return
     await message.answer(
@@ -382,14 +382,14 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     inline_command = f"@{bot_info.username} offer_{offer_id}"
 
     await callback.message.answer(
-        f"🎁 **Ваш оффер готов!**\n\n"
-        f"ID оффера: `{offer_id}`\n"
-        f"⏱ Срок действия: **{ttl_minutes} мин.**\n\n"
+        f"🎁 <b>Ваш оффер готов!</b>\n\n"
+        f"ID оффера: <code>{offer_id}</code>\n"
+        f"⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n"
         f"👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n"
-        f"`{inline_command}`\n\n"
-        f"*(Нажмите на текст выше, чтобы скопировать)*\n\n"
+        f"<code>{inline_command}</code>\n\n"
+        f"<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n"
         f"📩 Связь: @otjai",
-        parse_mode="Markdown"
+        parse_mode="HTML"
     )
     await callback.answer()
 
@@ -501,7 +501,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
         description=f"Цена: {price_str} | {nft_name}",
         input_message_content=InputTextMessageContent(
             message_text=offer_text,
-            parse_mode="Markdown"
+            parse_mode="HTML"
         ),
         reply_markup=keyboard
     )
