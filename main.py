@@ -267,14 +267,14 @@ async def cmd_start(message: Message):
         "• Работать с валютой Stars ⭐ и Gram 💎\n"
         "• Отправлять офферы через inline-режим\n"
         f"• Оффер живёт {OFFER_TTL_MINUTES} мин.\n\n"
-        "➡️ /create — создать оффер\n"
+        "➡️ /offer — создать оффер\n"
         "➡️ /profile — ваш профиль и статистика\n\n"
         "📩 Связь: @otjai"
     )
 
 
 # --- СОЗДАНИЕ ОФФЕРА ---
-@dp.message(Command("create"))
+@dp.message(Command("offer"))
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer(
