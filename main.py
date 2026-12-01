@@ -475,17 +475,17 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
-    # --- ИЗМЕНЕННЫЙ ТЕКСТ ОФФЕРА (без ссылки) ---
+    # --- ТЕКСТ ОФФЕРА (ссылка скрыта под названием) ---
     offer_text = (
         f"Пользователь ({creator_name}) предлагает вам\n"
-        f"{price_str} за подарок {nft_name}"
+        f"{price_str} за подарок <a href=\"{nft_link}\">{nft_name}</a>"
     )
     if timer_str:
         offer_text += f"\n\n{timer_str}"
 
     creator_profile_link = f"tg://user?id={creator_id}"
 
-    # --- ИЗМЕНЕННЫЕ КНОПКИ (порядок как на скрине) ---
+    # --- КНОПКИ ---
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"),
