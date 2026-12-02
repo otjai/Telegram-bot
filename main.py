@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
-    InputTextMessageContent, BotCommand, BotCommandScopeChat
+    InputTextMessageContent, BotCommand
 )
 
 # --- НАСТРОЙКИ ---
@@ -92,46 +92,50 @@ class OfferStates(StatesGroup):
     waiting_for_ttl = State()
 
 
-# --- НОВАЯ КОМАНДА ДЛЯ АДМИНОВ ---
-@dp.message(Command("menu"))
-async def cmd_admin_menu(message: Message):
-    # Проверка, что это админ
+# --- УПРАВЛЕНИЕ ДОСТУПОМ ---
+
+# НОВОЕ: Команда для просмотра списка пользователей (только для админов)
+@dp.message(Command("users"))
+async def cmd_users_list(message: Message):
     if message.from_user.id not in ADMIN_IDS:
         return
 
     async with aiosqlite.connect(DB_NAME) as db:
-        # Получаем всех пользователей, у кого есть доступ, кроме админов
-        cursor = await db.execute(
-            "SELECT user_id, expires_at FROM allowed_users ORDER BY expires_at DESC"
-        )
+        cursor = await db.execute("SELECT user_id, expires_at FROM allowed_users")
         rows = await cursor.fetchall()
 
     if not rows:
-        await message.answer("📋 <b>Список доступа пуст.</b>", parse_mode="HTML")
+        await message.answer("📭 Список пользователей пуст.")
         return
 
-    text = "«ОФОРМЛЕНИЕ»\n\n"
+    text = "👥 <b>Список пользователей с доступом:</b>\n\n"
     
-    now = int(time.time())
-    for user_id, expires_at in rows:
+    for i, (uid, expires_at) in enumerate(rows, 1):
+        # Пытаемся получить юзернейм
+        username_str = f"<a href='tg://user?id={uid}'>Ссылка</a>" if not str(uid).startswith('-') else "Группа/Канал"
+        try:
+            user_chat = await bot.get_chat(uid)
+            if user_chat.username:
+                username_str = f"@{user_chat.username}"
+            elif user_chat.first_name:
+                username_str = user_chat.first_name
+        except Exception:
+            pass
+
         # Форматируем время
         if expires_at is None:
-            time_str = "♾ Навсегда"
-        elif expires_at <= now:
-            time_str = "❌ Истек"
+            time_str = "♾ <b>Навсегда</b>"
         else:
-            dt = datetime.fromtimestamp(expires_at)
-            time_str = dt.strftime("%d.%m.%Y %H:%M")
-            
-        # Для красоты можно попробовать получить username, но это долго, поэтому выводим только ID и время
-        # Если хотите, чтобы выводилось имя, нужно делать запрос в Telegram API, что замедлит бота.
-        # В задании сказано "Юз / id / время". Юз я оставил как ID, так как данные в БД только по ID.
-        text += f"👤 <code>{user_id}</code> | ⏱ {time_str}\n"
+            time_str = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
+            if expires_at <= int(time.time()):
+                time_str = f"<s>{time_str}</s> (❌ истёк)"
 
-    await message.answer(text, parse_mode="HTML")
+        text += f"{i}. {username_str} | <code>{uid}</code>\n   └ ⏳ {time_str}\n\n"
+
+    await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
 
-# --- УПРАВЛЕНИЕ ДОСТУПОМ (старые команды) ---
+# ОБНОВЛЕНО: Красивое оформление подтверждения
 @dp.message(Command("allow"))
 async def cmd_allow(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -166,11 +170,33 @@ async def cmd_allow(message: Message):
         )
         await db.commit()
 
+    # Получаем юзернейм для красивого вывода
+    username_str = f"ID: {target_id}"
+    try:
+        user_chat = await bot.get_chat(target_id)
+        if user_chat.username:
+            username_str = f"@{user_chat.username} (ID: {target_id})"
+        elif user_chat.first_name:
+            username_str = f"{user_chat.first_name} (ID: {target_id})"
+    except Exception:
+        pass
+
+    # Форматируем красиво
     if days == 0:
-        text = f"✅ Пользователь {target_id} получил доступ <b>навсегда</b>."
+        text = (
+            "✅ <b>Доступ выдан!</b>\n\n"
+            f"👤 Пользователь: {username_str}\n"
+            f"⏳ Срок: ♾ <b>Навсегда</b>\n"
+            f"📅 Выдан: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
+        )
     else:
         until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
-        text = f"✅ Пользователь {target_id} получил доступ на <b>{days} дн.</b> (до {until})."
+        text = (
+            "✅ <b>Доступ выдан!</b>\n\n"
+            f"👤 Пользователь: {username_str}\n"
+            f"⏳ Срок: <b>{days} дн.</b>\n"
+            f"📅 До: {until}"
+        )
 
     await message.answer(text, parse_mode="HTML")
 
@@ -184,7 +210,7 @@ async def cmd_deny(message: Message):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("DELETE FROM allowed_users WHERE user_id = ?", (target_id,))
             await db.commit()
-        await message.answer(f"✅ Пользователь {target_id} удален из белого списка.")
+        await message.answer(f"✅ Пользователь <code>{target_id}</code> удален из белого списка.", parse_mode="HTML")
     except (IndexError, ValueError):
         await message.answer("❌ Ошибка! Используйте формат: /deny 123456789")
 
@@ -293,6 +319,7 @@ async def cmd_profile(message: Message):
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
+        # Кнопка профиля для тех, у кого нет доступа
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👤 Профиль: /profile", callback_data="check_profile")]
         ])
@@ -319,9 +346,11 @@ async def cmd_start(message: Message):
         "📩 Связь: @otjai"
     )
 
+# Обработчик кнопки "Профиль" из стартового сообщения
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
     await callback.answer("Переход в профиль...", show_alert=False)
+    # Вызываем команду профиля вручную
     await cmd_profile(callback.message)
 
 
@@ -618,30 +647,16 @@ async def main():
     asyncio.create_task(cleanup_expired_offers())
     
     # --- НАСТРОЙКА МЕНЮ КОМАНД ---
-    # 1. Общие команды для всех
-    public_commands = [
+    # Блок для меню команд
+    commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
-        BotCommand(command="profile", description="Мой профиль и статистика")
+        BotCommand(command="profile", description="Мой профиль и статистика"),
+        BotCommand(command="users", description="[Админ] Список пользователей"),
+        BotCommand(command="allow", description="[Админ] Выдать доступ"),
+        BotCommand(command="deny", description="[Админ] Забрать доступ")
     ]
-    
-    # 2. Команды только для админов (добавляем /menu)
-    admin_commands = public_commands + [
-        BotCommand(command="menu", description="[Админ] Список выданных доступов")
-    ]
-
-    # Устанавливаем общие команды для всех
-    await bot.set_my_commands(public_commands)
-    
-    # Устанавливаем расширенные команды для каждого админа отдельно (чтобы другие не видели /menu)
-    for admin_id in ADMIN_IDS:
-        try:
-            await bot.set_my_commands(
-                admin_commands, 
-                scope=BotCommandScopeChat(chat_id=admin_id)
-            )
-        except Exception as e:
-            logging.error(f"Не удалось установить команды для админа {admin_id}: {e}")
+    await bot.set_my_commands(commands)
     # ------------------------------
     
     print("Бот успешно запущен...")
