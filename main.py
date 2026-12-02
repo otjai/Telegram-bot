@@ -1,3 +1,4 @@
+
 import asyncio
 import logging
 import os
@@ -13,7 +14,7 @@ from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand, FSInputFile,
-    LinkPreviewOptions  # <-- ДОБАВЛЕН ИМПОРТ ДЛЯ КРАСИВОЙ ССЫЛКИ
+    LinkPreviewOptions
 )
 
 # --- НАСТРОЙКИ ---
@@ -37,38 +38,39 @@ OFFER_TTL_MINUTES = 59
 # --- СИНХРОНИЗАЦИЯ БАЗЫ ДАННЫХ ---
 
 async def save_db():
-    """Отправляет файл базы данных в указанный Telegram-канал."""
     try:
         if os.path.exists(DB_NAME):
             file_to_send = FSInputFile(DB_NAME, filename="offers.db")
-            await bot.send_document(chat_id=STORAGE_CHAT_ID, document=file_to_send, disable_notification=True)
-            logging.info("База данных успешно сохранена в канал.")
+            msg = await bot.send_document(
+                chat_id=STORAGE_CHAT_ID, 
+                document=file_to_send, 
+                disable_notification=True,
+                caption="Актуальная база данных"
+            )
+            await bot.pin_chat_message(
+                chat_id=STORAGE_CHAT_ID, 
+                message_id=msg.message_id, 
+                disable_notification=True
+            )
     except Exception as e:
-        logging.error(f"Ошибка при сохранении базы в канал: {e}")
+        logging.error(f"Ошибка при сохранении базы: {e}")
 
 async def download_db():
-    """Скачивает последнюю версию базы данных из канала при запуске."""
     try:
-        # Получаем историю сообщений из канала (берем последние 10 сообщений)
-        updates = await bot.get_updates(offset=-10, limit=10, allowed_updates=["channel_post"])
-        
-        for upd in reversed(updates):
-            if upd.channel_post and upd.channel_post.document:
-                doc = upd.channel_post.document
-                if doc.file_name == "offers.db":
-                    # Нашли нашу базу, скачиваем
-                    file_info = await bot.get_file(doc.file_id)
-                    await bot.download_file(file_info.file_path, DB_NAME)
-                    logging.info("База данных успешно восстановлена из канала.")
-                    return
-        logging.info("База данных в канале не найдена. Будет создана новая.")
+        chat_info = await bot.get_chat(STORAGE_CHAT_ID)
+        pinned_message = chat_info.pinned_message
+        if pinned_message and pinned_message.document:
+            if pinned_message.document.file_name == "offers.db":
+                file_info = await bot.get_file(pinned_message.document.file_id)
+                await bot.download_file(file_info.file_path, DB_NAME)
+                logging.info("База данных восстановлена.")
+                return
     except Exception as e:
-        logging.error(f"Ошибка при скачивании базы из канала: {e}")
+        logging.error(f"Ошибка при скачивании базы: {e}")
 
 # --- БАЗА ДАННЫХ ---
 async def init_db():
     await download_db()
-    
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("""
             CREATE TABLE IF NOT EXISTS offers (
@@ -83,26 +85,13 @@ async def init_db():
                 expires_at INTEGER
             )
         """)
-        cursor = await db.execute("PRAGMA table_info(offers)")
-        cols = [row[1] for row in await cursor.fetchall()]
-        if "created_at" not in cols:
-            await db.execute("ALTER TABLE offers ADD COLUMN created_at INTEGER")
-        if "expires_at" not in cols:
-            await db.execute("ALTER TABLE offers ADD COLUMN expires_at INTEGER")
-
         await db.execute("""
             CREATE TABLE IF NOT EXISTS allowed_users (
                 user_id INTEGER PRIMARY KEY,
                 expires_at INTEGER
             )
         """)
-        cursor = await db.execute("PRAGMA table_info(allowed_users)")
-        cols = [row[1] for row in await cursor.fetchall()]
-        if "expires_at" not in cols:
-            await db.execute("ALTER TABLE allowed_users ADD COLUMN expires_at INTEGER")
-
         await db.commit()
-    
     await save_db()
 
 # --- ПРОВЕРКА ДОСТУПА ---
@@ -129,7 +118,6 @@ class OfferStates(StatesGroup):
     waiting_for_ttl = State()
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
-
 @dp.message(Command("menu"))
 async def cmd_menu_list(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -454,7 +442,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ИНЛАЙН-РЕЖИМ (С ФОРМАТИРОВАНИЕМ ССЫЛКИ) ---
+# --- ИНЛАЙН-РЕЖИМ ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     if not await is_allowed(inline_query.from_user.id):
@@ -498,14 +486,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
         )
         await inline_query.answer([result], cache_time=0, is_personal=True)
         return
-    
     if float(price).is_integer():
         price_formatted = int(price)
     else:
         price_formatted = price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
     price_str = f"{price_formatted}{currency_formatted}"
-    
     creator_name = "Пользователь"
     try:
         creator = await bot.get_chat(creator_id)
@@ -515,7 +501,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
             creator_name = creator.first_name
     except Exception:
         pass
-    
     left_seconds = max(0, expires_at - now) if expires_at else None
     if left_seconds is not None:
         left_min = left_seconds // 60
@@ -526,7 +511,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
-    # Делаем текст с кликабельной ссылкой (название вместо URL)
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n\n"
@@ -535,7 +519,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
     if timer_str:
         offer_text += f"\n\n{timer_str}"
 
-    # Настройка предпросмотра ссылки (карточка с картинкой)
     link_preview_options = LinkPreviewOptions(
         url=nft_link,
         prefer_large_media=True,
@@ -552,7 +535,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
             InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")
         ]
     ])
-    
     result = InlineQueryResultArticle(
         id=str(offer_id),
         title=f"🎁 Оффер от {creator_name}",
@@ -560,7 +542,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
         input_message_content=InputTextMessageContent(
             message_text=offer_text,
             parse_mode="HTML",
-            link_preview_options=link_preview_options  # Принудительный предпросмотр ссылки
+            link_preview_options=link_preview_options
         ),
         reply_markup=keyboard
     )
