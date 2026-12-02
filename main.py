@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
-    InputTextMessageContent
+    InputTextMessageContent, BotCommand
 )
 
 # --- НАСТРОЙКИ ---
@@ -254,7 +254,7 @@ async def cmd_profile(message: Message):
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
-        # --- ИЗМЕНЕНИЕ 1: Добавлена кнопка/ссылка на профиль для тех, у кого нет доступа ---
+        # Кнопка профиля для тех, у кого нет доступа
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👤 Профиль: /profile", callback_data="check_profile")]
         ])
@@ -491,7 +491,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
-    # --- ИЗМЕНЕНИЕ 2: Форматируем ссылку как кликабельное название NFT ---
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n\n"
@@ -581,6 +580,17 @@ async def cleanup_expired_offers():
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
+    
+    # --- НАСТРОЙКА МЕНЮ КОМАНД ---
+    # Этот блок заставляет Telegram показывать список команд при вводе "/"
+    commands = [
+        BotCommand(command="start", description="Запустить бота / Главное меню"),
+        BotCommand(command="offer", description="Создать новый оффер"),
+        BotCommand(command="profile", description="Мой профиль и статистика")
+    ]
+    await bot.set_my_commands(commands)
+    # ------------------------------
+    
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
 
