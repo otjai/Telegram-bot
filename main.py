@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 import os
@@ -442,7 +441,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ИНЛАЙН-РЕЖИМ ---
+# --- ИНЛАЙН-РЕЖИМ (С КРАСИВОЙ ССЫЛКОЙ) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     if not await is_allowed(inline_query.from_user.id):
@@ -511,10 +510,11 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
+    # --- ИСПРАВЛЕНО: Убрали "Ссылка на подарок", оставили только название ---
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n\n"
-        f"🔗 Ссылка на подарок:\n<a href='{nft_link}'>{nft_name}</a>"
+        f"<a href='{nft_link}'>{nft_name}</a>"  # Ссылка скрыта в названии NFT
     )
     if timer_str:
         offer_text += f"\n\n{timer_str}"
