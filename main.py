@@ -203,13 +203,13 @@ async def cmd_profile(message: Message):
             row = await cursor.fetchone()
 
         if not row:
-            access_text = "❌ <b>Доступ отсутствует</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль:</b> <code>/profile</code>"
+            access_text = "❌ <b>Доступ отсутствует</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль:</b> /profile"
         else:
             expires_at = row[0]
             if expires_at is None:
                 access_text = "✅ Доступ: <b>навсегда</b>"
             elif expires_at <= int(time.time()):
-                access_text = "❌ <b>Доступ истёк</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль:</b> <code>/profile</code>"
+                access_text = "❌ <b>Доступ истёк</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль:</b> /profile"
             else:
                 until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
                 left = expires_at - int(time.time())
@@ -255,7 +255,7 @@ async def cmd_profile(message: Message):
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
         await message.answer(
-            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль:</b> <code>/profile</code>\n\n📩 Связь: @otjai",
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль:</b> /profile\n\n📩 Связь: @otjai",
             parse_mode="HTML"
         )
         return
@@ -278,7 +278,7 @@ async def cmd_start(message: Message):
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer(
-            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль:</b> <code>/profile</code>\n\n📩 Связь: @otjai",
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль:</b> /profile\n\n📩 Связь: @otjai",
             parse_mode="HTML"
         )
         return
@@ -302,7 +302,6 @@ async def process_nft_link(message: Message, state: FSMContext):
         )
         return
 
-    # Извлекаем название NFT из ссылки
     nft_name = link.rstrip("/").split("/")[-1]
     await state.update_data(nft_link=link, nft_name=nft_name)
 
@@ -394,7 +393,6 @@ async def process_ttl(message: Message, state: FSMContext):
         offer_id = cur.lastrowid
         await db.commit()
 
-    # Формируем inline-ссылку для отправки в чат
     bot_info = await bot.get_me()
     inline_link = f"https://t.me/{bot_info.username}?start=offer_{offer_id}"
 
