@@ -254,11 +254,20 @@ async def cmd_profile(message: Message):
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
+        # --- ИЗМЕНЕНИЕ 1: Добавлена кнопка/ссылка на профиль для тех, у кого нет доступа ---
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👤 Профиль: /profile", callback_data="check_profile")]
+        ])
+        
         await message.answer(
-            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n\n📩 Связь: @otjai",
-            parse_mode="HTML"
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n\n"
+            "📩 Связь: @otjai\n\n"
+            "Чтобы проверить статус вашего доступа, нажмите кнопку ниже или введите /profile",
+            parse_mode="HTML",
+            reply_markup=keyboard
         )
         return
+        
     await message.answer(
         "👋 Добро пожаловать в NFT Offer Bot!\n\n"
         "Здесь вы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
@@ -271,6 +280,13 @@ async def cmd_start(message: Message):
         "➡️ /profile — ваш профиль и статистика\n\n"
         "📩 Связь: @otjai"
     )
+
+# Обработчик кнопки "Профиль" из стартового сообщения
+@dp.callback_query(F.data == "check_profile")
+async def process_check_profile(callback: CallbackQuery):
+    await callback.answer("Переход в профиль...", show_alert=False)
+    # Вызываем команду профиля вручную
+    await cmd_profile(callback.message)
 
 
 # --- СОЗДАНИЕ ОФФЕРА ---
@@ -475,10 +491,11 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
+    # --- ИЗМЕНЕНИЕ 2: Форматируем ссылку как кликабельное название NFT ---
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n\n"
-        f"🔗 Ссылка на подарок:\n{nft_link}"
+        f"🔗 Ссылка на подарок:\n<a href='{nft_link}'>{nft_name}</a>"
     )
     if timer_str:
         offer_text += f"\n\n{timer_str}"
