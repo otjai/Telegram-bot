@@ -12,7 +12,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
-    InputTextMessageContent, BotCommand, FSInputFile
+    InputTextMessageContent, BotCommand, FSInputFile,
+    LinkPreviewOptions  # <-- ДОБАВЛЕН ИМПОРТ ДЛЯ КРАСИВОЙ ССЫЛКИ
 )
 
 # --- НАСТРОЙКИ ---
@@ -49,7 +50,6 @@ async def download_db():
     """Скачивает последнюю версию базы данных из канала при запуске."""
     try:
         # Получаем историю сообщений из канала (берем последние 10 сообщений)
-        # API Telegram позволяет ботам читать историю канала, если они админы
         updates = await bot.get_updates(offset=-10, limit=10, allowed_updates=["channel_post"])
         
         for upd in reversed(updates):
@@ -67,7 +67,6 @@ async def download_db():
 
 # --- БАЗА ДАННЫХ ---
 async def init_db():
-    # Пытаемся скачать базу при старте
     await download_db()
     
     async with aiosqlite.connect(DB_NAME) as db:
@@ -104,7 +103,6 @@ async def init_db():
 
         await db.commit()
     
-    # Если базы не было, создаем и отправляем в канал
     await save_db()
 
 # --- ПРОВЕРКА ДОСТУПА ---
@@ -191,7 +189,7 @@ async def cmd_allow(message: Message):
             (target_id, expires_at)
         )
         await db.commit()
-    await save_db() # Сохраняем базу
+    await save_db()
     username_str = f"ID: {target_id}"
     try:
         user_chat = await bot.get_chat(target_id)
@@ -227,7 +225,7 @@ async def cmd_deny(message: Message):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("DELETE FROM allowed_users WHERE user_id = ?", (target_id,))
             await db.commit()
-        await save_db() # Сохраняем базу
+        await save_db()
         await message.answer(f"✅ Пользователь <code>{target_id}</code> удален из белого списка.", parse_mode="HTML")
     except (IndexError, ValueError):
         await message.answer("❌ Ошибка! Используйте формат: /deny 123456789")
@@ -440,7 +438,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
         )
         offer_id = cursor.lastrowid
         await db.commit()
-    await save_db() # Сохраняем базу
+    await save_db()
     await callback.message.edit_text("✅ Оффер создан!")
     bot_info = await bot.get_me()
     inline_command = f"@{bot_info.username} offer_{offer_id}"
@@ -489,7 +487,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
                     "UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,)
                 )
                 await db.commit()
-            await save_db() # Сохраняем базу, если оффер истек
+            await save_db()
         result = InlineQueryResultArticle(
             id=str(offer_id),
             title="❌ Оффер больше неактивен",
@@ -500,12 +498,14 @@ async def inline_offer_handler(inline_query: InlineQuery):
         )
         await inline_query.answer([result], cache_time=0, is_personal=True)
         return
+    
     if float(price).is_integer():
         price_formatted = int(price)
     else:
         price_formatted = price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
     price_str = f"{price_formatted}{currency_formatted}"
+    
     creator_name = "Пользователь"
     try:
         creator = await bot.get_chat(creator_id)
@@ -515,6 +515,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
             creator_name = creator.first_name
     except Exception:
         pass
+    
     left_seconds = max(0, expires_at - now) if expires_at else None
     if left_seconds is not None:
         left_min = left_seconds // 60
@@ -524,15 +525,23 @@ async def inline_offer_handler(inline_query: InlineQuery):
             timer_str = f"⏱ Осталось: {left_min} мин."
     else:
         timer_str = ""
-    
-    # КРАСИВОЕ ФОРМАТИРОВАНИЕ ССЫЛКИ: Название вместо URL
+
+    # Делаем текст с кликабельной ссылкой (название вместо URL)
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n\n"
-        f"🔗 Ссылка на подарок:\n<a href='{nft_link}'>{nft_name}</a>" # Ссылка скрыта в тексте
+        f"🔗 Ссылка на подарок:\n<a href='{nft_link}'>{nft_name}</a>"
     )
     if timer_str:
         offer_text += f"\n\n{timer_str}"
+
+    # Настройка предпросмотра ссылки (карточка с картинкой)
+    link_preview_options = LinkPreviewOptions(
+        url=nft_link,
+        prefer_large_media=True,
+        show_above_text=False
+    )
+
     creator_profile_link = f"tg://user?id={creator_id}"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -543,13 +552,15 @@ async def inline_offer_handler(inline_query: InlineQuery):
             InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")
         ]
     ])
+    
     result = InlineQueryResultArticle(
         id=str(offer_id),
         title=f"🎁 Оффер от {creator_name}",
         description=f"Цена: {price_str} | {nft_name}",
         input_message_content=InputTextMessageContent(
             message_text=offer_text,
-            parse_mode="HTML"
+            parse_mode="HTML",
+            link_preview_options=link_preview_options  # Принудительный предпросмотр ссылки
         ),
         reply_markup=keyboard
     )
@@ -576,7 +587,7 @@ async def decline_offer(callback: CallbackQuery):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
-        await save_db() # Сохраняем базу
+        await save_db()
         try:
             await callback.message.delete()
         except Exception as delete_err:
@@ -606,7 +617,7 @@ async def cleanup_expired_offers():
                         (now_ts,)
                     )
                     await db.commit()
-                    await save_db() # Сохраняем базу
+                    await save_db()
         except Exception as e:
             logging.error(f"cleanup_expired_offers: {e}")
         await asyncio.sleep(60)
@@ -616,7 +627,6 @@ async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
     
-    # УБРАЛИ КОМАНДЫ ALLOW И DENY ИЗ МЕНЮ БОТА
     commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
