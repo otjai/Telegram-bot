@@ -14,27 +14,42 @@ from aiogram.types import (
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand
 )
+# Импорт библиотеки для синхронизации базы с Telegram
+from tg_sqlite_sync import SQLiteSync
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
+# ID канала для хранения базы (берется из переменных Railway)
+STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
+if not STORAGE_CHAT_ID:
+    raise ValueError("ID канала не найден! Добавьте переменную STORAGE_CHAT_ID.")
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-# --- ПУТЬ К БАЗЕ ДАННЫХ ---
-# Создаем папку data, чтобы в Railway можно было подключить Volume именно к ней
+# Создаем папку для базы, чтобы Railway не удалял её
 os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
+# --- ИНИЦИАЛИЗАЦИЯ СИНХРОНИЗАЦИИ ---
+db_sync = SQLiteSync(bot, chat_id=STORAGE_CHAT_ID, db_path=DB_NAME)
+
+# Функция для сохранения базы в канал (вызываем после каждого изменения)
+async def save_db():
+    await db_sync.upload_db()
+
 
 # --- БАЗА ДАННЫХ ---
 async def init_db():
+    # При старте скачиваем последнюю версию базы из канала (если она там есть)
+    await db_sync.download_db()
+    
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("""
             CREATE TABLE IF NOT EXISTS offers (
@@ -68,6 +83,9 @@ async def init_db():
             await db.execute("ALTER TABLE allowed_users ADD COLUMN expires_at INTEGER")
 
         await db.commit()
+    
+    # Загружаем созданную/обновленную базу обратно в канал
+    await save_db()
 
 
 # --- ПРОВЕРКА ДОСТУПА ---
@@ -97,7 +115,6 @@ class OfferStates(StatesGroup):
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
 
-# Команда /menu для просмотра списка пользователей (только для админов)
 @dp.message(Command("menu"))
 async def cmd_menu_list(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -136,7 +153,6 @@ async def cmd_menu_list(message: Message):
     await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
 
-# Выдача доступа с красивым оформлением
 @dp.message(Command("allow"))
 async def cmd_allow(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -170,6 +186,9 @@ async def cmd_allow(message: Message):
             (target_id, expires_at)
         )
         await db.commit()
+
+    # СОХРАНЯЕМ БАЗУ В КАНАЛ
+    await save_db()
 
     username_str = f"ID: {target_id}"
     try:
@@ -209,6 +228,10 @@ async def cmd_deny(message: Message):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("DELETE FROM allowed_users WHERE user_id = ?", (target_id,))
             await db.commit()
+        
+        # СОХРАНЯЕМ БАЗУ В КАНАЛ
+        await save_db()
+        
         await message.answer(f"✅ Пользователь <code>{target_id}</code> удален из белого списка.", parse_mode="HTML")
     except (IndexError, ValueError):
         await message.answer("❌ Ошибка! Используйте формат: /deny 123456789")
@@ -252,7 +275,6 @@ async def cmd_access_info(message: Message):
     )
 
 
-# --- ПРОФИЛЬ ---
 @dp.message(Command("profile"))
 async def cmd_profile(message: Message):
     user_id = message.from_user.id
@@ -314,7 +336,6 @@ async def cmd_profile(message: Message):
     await message.answer(text, parse_mode="HTML")
 
 
-# --- СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
@@ -453,6 +474,9 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
         offer_id = cursor.lastrowid
         await db.commit()
 
+    # СОХРАНЯЕМ БАЗУ В КАНАЛ (после создания оффера)
+    await save_db()
+
     await callback.message.edit_text("✅ Оффер создан!")
 
     bot_info = await bot.get_me()
@@ -512,6 +536,9 @@ async def inline_offer_handler(inline_query: InlineQuery):
                     "UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,)
                 )
                 await db.commit()
+            
+            # СОХРАНЯЕМ БАЗУ В КАНАЛ (если оффер истёк)
+            await save_db()
 
         result = InlineQueryResultArticle(
             id=str(offer_id),
@@ -608,6 +635,10 @@ async def decline_offer(callback: CallbackQuery):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
+        
+        # СОХРАНЯЕМ БАЗУ В КАНАЛ (после отклонения)
+        await save_db()
+
         try:
             await callback.message.delete()
         except Exception as delete_err:
@@ -626,12 +657,22 @@ async def cleanup_expired_offers():
         try:
             now_ts = int(time.time())
             async with aiosqlite.connect(DB_NAME) as db:
-                await db.execute(
-                    "UPDATE offers SET status = 'expired' "
-                    "WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                # Проверяем, есть ли вообще просроченные офферы, чтобы не дергать базу и канал зря
+                cursor = await db.execute(
+                    "SELECT COUNT(*) FROM offers WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
                     (now_ts,)
                 )
-                await db.commit()
+                count = (await cursor.fetchone())[0]
+                
+                if count > 0:
+                    await db.execute(
+                        "UPDATE offers SET status = 'expired' "
+                        "WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                        (now_ts,)
+                    )
+                    await db.commit()
+                    # Сохраняем обновления в канал
+                    await save_db()
         except Exception as e:
             logging.error(f"cleanup_expired_offers: {e}")
         await asyncio.sleep(60)
