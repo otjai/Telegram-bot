@@ -26,7 +26,10 @@ logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 
-DB_NAME = "offers.db"
+# --- ПУТЬ К БАЗЕ ДАННЫХ ---
+# Создаем папку data, чтобы в Railway можно было подключить Volume именно к ней
+os.makedirs("data", exist_ok=True)
+DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
 
@@ -111,7 +114,6 @@ async def cmd_menu_list(message: Message):
     text = "👥 <b>Список пользователей с доступом:</b>\n\n"
     
     for i, (uid, expires_at) in enumerate(rows, 1):
-        # Пытаемся получить юзернейм
         username_str = f"<a href='tg://user?id={uid}'>Ссылка</a>" if not str(uid).startswith('-') else "Группа/Канал"
         try:
             user_chat = await bot.get_chat(uid)
@@ -122,7 +124,6 @@ async def cmd_menu_list(message: Message):
         except Exception:
             pass
 
-        # Форматируем время
         if expires_at is None:
             time_str = "♾ <b>Навсегда</b>"
         else:
@@ -170,7 +171,6 @@ async def cmd_allow(message: Message):
         )
         await db.commit()
 
-    # Получаем юзернейм для красивого вывода
     username_str = f"ID: {target_id}"
     try:
         user_chat = await bot.get_chat(target_id)
@@ -181,7 +181,6 @@ async def cmd_allow(message: Message):
     except Exception:
         pass
 
-    # Форматируем красиво
     if days == 0:
         text = (
             "✅ <b>Доступ выдан!</b>\n\n"
@@ -319,7 +318,6 @@ async def cmd_profile(message: Message):
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
-        # Кнопка профиля для тех, у кого нет доступа
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👤 Профиль: /profile", callback_data="check_profile")]
         ])
@@ -346,11 +344,9 @@ async def cmd_start(message: Message):
         "📩 Связь: @otjai"
     )
 
-# Обработчик кнопки "Профиль" из стартового сообщения
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
     await callback.answer("Переход в профиль...", show_alert=False)
-    # Вызываем команду профиля вручную
     await cmd_profile(callback.message)
 
 
@@ -646,8 +642,6 @@ async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
     
-    # --- НАСТРОЙКА МЕНЮ КОМАНД ---
-    # Команда users заменена на menu
     commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
@@ -657,7 +651,6 @@ async def main():
         BotCommand(command="deny", description="[Админ] Забрать доступ")
     ]
     await bot.set_my_commands(commands)
-    # ------------------------------
     
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
