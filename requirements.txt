@@ -1,3 +1,2 @@
 aiogram
-tg-sqlite-sync
 aiosqlite
