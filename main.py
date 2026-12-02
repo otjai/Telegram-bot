@@ -203,13 +203,15 @@ async def cmd_profile(message: Message):
             row = await cursor.fetchone()
 
         if not row:
-            access_text = "❌ <b>Доступ отсутствует</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль:</b> /profile"
+            # ТУТ СДЕЛАНО ЖИРНЫМ ПО ВАШЕЙ ПРОСЬБЕ
+            access_text = "❌ <b>Доступ отсутствует</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль: /profile</b>"
         else:
             expires_at = row[0]
             if expires_at is None:
                 access_text = "✅ Доступ: <b>навсегда</b>"
             elif expires_at <= int(time.time()):
-                access_text = "❌ <b>Доступ истёк</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль:</b> /profile"
+                # ТУТ ТОЖЕ СДЕЛАНО ЖИРНЫМ
+                access_text = "❌ <b>Доступ истёк</b>\n<b>Оплата у менеджера 👇</b> @otjai\n<b>Профиль: /profile</b>"
             else:
                 until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
                 left = expires_at - int(time.time())
@@ -255,7 +257,8 @@ async def cmd_profile(message: Message):
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
         await message.answer(
-            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль:</b> /profile\n\n📩 Связь: @otjai",
+            # И ТУТ СДЕЛАНО ЖИРНЫМ
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль: /profile</b>\n\n📩 Связь: @otjai",
             parse_mode="HTML"
         )
         return
@@ -278,7 +281,8 @@ async def cmd_start(message: Message):
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer(
-            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль:</b> /profile\n\n📩 Связь: @otjai",
+            # И ТУТ СДЕЛАНО ЖИРНЫМ
+            "❌ <b>Доступ закрыт.</b>\n<b>Оплата у менеджера 👇</b>\n<b>Профиль: /profile</b>\n\n📩 Связь: @otjai",
             parse_mode="HTML"
         )
         return
@@ -295,13 +299,14 @@ async def process_nft_link(message: Message, state: FSMContext):
         return
     link = message.text.strip()
     if not link.startswith("https://t.me/nft/"):
-        await message.answer(
+        await message.answer(  # ВОТ ЗДЕСЬ БЫЛО ОБОРВАНО В ВАШЕМ ИСХОДНИКЕ
             "❌ Неверная ссылка. Отправьте ссылку вида:\n"
             "<code>https://t.me/nft/...</code>",
             parse_mode="HTML"
         )
         return
 
+    # Возвращен ваш исходный код с кнопками, которые я ранее удалил
     nft_name = link.rstrip("/").split("/")[-1]
     await state.update_data(nft_link=link, nft_name=nft_name)
 
