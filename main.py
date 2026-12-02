@@ -94,9 +94,9 @@ class OfferStates(StatesGroup):
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
 
-# Команда для просмотра списка пользователей (только для админов)
-@dp.message(Command("users"))
-async def cmd_users_list(message: Message):
+# Команда /menu для просмотра списка пользователей (только для админов)
+@dp.message(Command("menu"))
+async def cmd_menu_list(message: Message):
     if message.from_user.id not in ADMIN_IDS:
         return
 
@@ -647,12 +647,12 @@ async def main():
     asyncio.create_task(cleanup_expired_offers())
     
     # --- НАСТРОЙКА МЕНЮ КОМАНД ---
-    # Исправлено: menu заменен на users
+    # Команда users заменена на menu
     commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
         BotCommand(command="profile", description="Мой профиль и статистика"),
-        BotCommand(command="users", description="[Админ] Список выданных доступов"),
+        BotCommand(command="menu", description="[Админ] Список выданных доступов"),
         BotCommand(command="allow", description="[Админ] Выдать доступ"),
         BotCommand(command="deny", description="[Админ] Забрать доступ")
     ]
