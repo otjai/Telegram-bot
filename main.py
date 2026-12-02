@@ -34,23 +34,41 @@ DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
 # --- СИНХРОНИЗАЦИЯ БАЗЫ ДАННЫХ ---
+
 async def save_db():
     """Отправляет файл базы данных в указанный Telegram-канал."""
     try:
         if os.path.exists(DB_NAME):
-            # FSInputFile позволяет отправлять файлы, которые лежат локально
             file_to_send = FSInputFile(DB_NAME, filename="offers.db")
             await bot.send_document(chat_id=STORAGE_CHAT_ID, document=file_to_send, disable_notification=True)
             logging.info("База данных успешно сохранена в канал.")
     except Exception as e:
         logging.error(f"Ошибка при сохранении базы в канал: {e}")
 
+async def download_db():
+    """Скачивает последнюю версию базы данных из канала при запуске."""
+    try:
+        # Получаем историю сообщений из канала (берем последние 10 сообщений)
+        # API Telegram позволяет ботам читать историю канала, если они админы
+        updates = await bot.get_updates(offset=-10, limit=10, allowed_updates=["channel_post"])
+        
+        for upd in reversed(updates):
+            if upd.channel_post and upd.channel_post.document:
+                doc = upd.channel_post.document
+                if doc.file_name == "offers.db":
+                    # Нашли нашу базу, скачиваем
+                    file_info = await bot.get_file(doc.file_id)
+                    await bot.download_file(file_info.file_path, DB_NAME)
+                    logging.info("База данных успешно восстановлена из канала.")
+                    return
+        logging.info("База данных в канале не найдена. Будет создана новая.")
+    except Exception as e:
+        logging.error(f"Ошибка при скачивании базы из канала: {e}")
+
 # --- БАЗА ДАННЫХ ---
 async def init_db():
-    # При запуске пытаемся достать последнюю базу из канала
-    # (Для упрощения кода мы пропускаем этот шаг, база скачается при первом изменении)
-    # Если вы хотите скачивать базу при старте, это требует более сложного кода с методами Telegram API.
-    # Но даже без скачивания при старте, если вы сохраните новый доступ, база перезапишется.
+    # Пытаемся скачать базу при старте
+    await download_db()
     
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("""
@@ -85,6 +103,9 @@ async def init_db():
             await db.execute("ALTER TABLE allowed_users ADD COLUMN expires_at INTEGER")
 
         await db.commit()
+    
+    # Если базы не было, создаем и отправляем в канал
+    await save_db()
 
 # --- ПРОВЕРКА ДОСТУПА ---
 async def is_allowed(user_id: int) -> bool:
@@ -110,6 +131,7 @@ class OfferStates(StatesGroup):
     waiting_for_ttl = State()
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
+
 @dp.message(Command("menu"))
 async def cmd_menu_list(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -169,10 +191,7 @@ async def cmd_allow(message: Message):
             (target_id, expires_at)
         )
         await db.commit()
-    
-    # СОХРАНЯЕМ БАЗУ В КАНАЛ
-    await save_db()
-
+    await save_db() # Сохраняем базу
     username_str = f"ID: {target_id}"
     try:
         user_chat = await bot.get_chat(target_id)
@@ -208,10 +227,7 @@ async def cmd_deny(message: Message):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("DELETE FROM allowed_users WHERE user_id = ?", (target_id,))
             await db.commit()
-        
-        # СОХРАНЯЕМ БАЗУ В КАНАЛ
-        await save_db()
-        
+        await save_db() # Сохраняем базу
         await message.answer(f"✅ Пользователь <code>{target_id}</code> удален из белого списка.", parse_mode="HTML")
     except (IndexError, ValueError):
         await message.answer("❌ Ошибка! Используйте формат: /deny 123456789")
@@ -424,10 +440,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
         )
         offer_id = cursor.lastrowid
         await db.commit()
-    
-    # СОХРАНЯЕМ БАЗУ В КАНАЛ (после создания оффера)
-    await save_db()
-
+    await save_db() # Сохраняем базу
     await callback.message.edit_text("✅ Оффер создан!")
     bot_info = await bot.get_me()
     inline_command = f"@{bot_info.username} offer_{offer_id}"
@@ -443,7 +456,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ИНЛАЙН-РЕЖИМ ---
+# --- ИНЛАЙН-РЕЖИМ (С ФОРМАТИРОВАНИЕМ ССЫЛКИ) ---
 @dp.inline_query()
 async def inline_offer_handler(inline_query: InlineQuery):
     if not await is_allowed(inline_query.from_user.id):
@@ -476,8 +489,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
                     "UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,)
                 )
                 await db.commit()
-            # СОХРАНЯЕМ БАЗУ В КАНАЛ (если оффер истёк)
-            await save_db()
+            await save_db() # Сохраняем базу, если оффер истек
         result = InlineQueryResultArticle(
             id=str(offer_id),
             title="❌ Оффер больше неактивен",
@@ -512,10 +524,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
             timer_str = f"⏱ Осталось: {left_min} мин."
     else:
         timer_str = ""
+    
+    # КРАСИВОЕ ФОРМАТИРОВАНИЕ ССЫЛКИ: Название вместо URL
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n\n"
-        f"🔗 Ссылка на подарок:\n<a href='{nft_link}'>{nft_name}</a>"
+        f"🔗 Ссылка на подарок:\n<a href='{nft_link}'>{nft_name}</a>" # Ссылка скрыта в тексте
     )
     if timer_str:
         offer_text += f"\n\n{timer_str}"
@@ -562,10 +576,7 @@ async def decline_offer(callback: CallbackQuery):
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
-        
-        # СОХРАНЯЕМ БАЗУ В КАНАЛ (после отклонения)
-        await save_db()
-
+        await save_db() # Сохраняем базу
         try:
             await callback.message.delete()
         except Exception as delete_err:
@@ -595,7 +606,7 @@ async def cleanup_expired_offers():
                         (now_ts,)
                     )
                     await db.commit()
-                    await save_db() # Сохраняем, если что-то истекло
+                    await save_db() # Сохраняем базу
         except Exception as e:
             logging.error(f"cleanup_expired_offers: {e}")
         await asyncio.sleep(60)
@@ -604,15 +615,16 @@ async def cleanup_expired_offers():
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
+    
+    # УБРАЛИ КОМАНДЫ ALLOW И DENY ИЗ МЕНЮ БОТА
     commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
         BotCommand(command="profile", description="Мой профиль и статистика"),
-        BotCommand(command="menu", description="[Админ] Список выданных доступов"),
-        BotCommand(command="allow", description="[Админ] Выдать доступ"),
-        BotCommand(command="deny", description="[Админ] Забрать доступ")
+        BotCommand(command="menu", description="[Админ] Список выданных доступов")
     ]
     await bot.set_my_commands(commands)
+    
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
 
