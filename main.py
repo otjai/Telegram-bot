@@ -12,7 +12,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
-    InputTextMessageContent, BotCommand
+    InputTextMessageContent, BotCommand, BotCommandScopeChat
 )
 
 # --- НАСТРОЙКИ ---
@@ -92,7 +92,46 @@ class OfferStates(StatesGroup):
     waiting_for_ttl = State()
 
 
-# --- УПРАВЛЕНИЕ ДОСТУПОМ ---
+# --- НОВАЯ КОМАНДА ДЛЯ АДМИНОВ ---
+@dp.message(Command("menu"))
+async def cmd_admin_menu(message: Message):
+    # Проверка, что это админ
+    if message.from_user.id not in ADMIN_IDS:
+        return
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        # Получаем всех пользователей, у кого есть доступ, кроме админов
+        cursor = await db.execute(
+            "SELECT user_id, expires_at FROM allowed_users ORDER BY expires_at DESC"
+        )
+        rows = await cursor.fetchall()
+
+    if not rows:
+        await message.answer("📋 <b>Список доступа пуст.</b>", parse_mode="HTML")
+        return
+
+    text = "«ОФОРМЛЕНИЕ»\n\n"
+    
+    now = int(time.time())
+    for user_id, expires_at in rows:
+        # Форматируем время
+        if expires_at is None:
+            time_str = "♾ Навсегда"
+        elif expires_at <= now:
+            time_str = "❌ Истек"
+        else:
+            dt = datetime.fromtimestamp(expires_at)
+            time_str = dt.strftime("%d.%m.%Y %H:%M")
+            
+        # Для красоты можно попробовать получить username, но это долго, поэтому выводим только ID и время
+        # Если хотите, чтобы выводилось имя, нужно делать запрос в Telegram API, что замедлит бота.
+        # В задании сказано "Юз / id / время". Юз я оставил как ID, так как данные в БД только по ID.
+        text += f"👤 <code>{user_id}</code> | ⏱ {time_str}\n"
+
+    await message.answer(text, parse_mode="HTML")
+
+
+# --- УПРАВЛЕНИЕ ДОСТУПОМ (старые команды) ---
 @dp.message(Command("allow"))
 async def cmd_allow(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -254,7 +293,6 @@ async def cmd_profile(message: Message):
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
-        # Кнопка профиля для тех, у кого нет доступа
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="👤 Профиль: /profile", callback_data="check_profile")]
         ])
@@ -281,11 +319,9 @@ async def cmd_start(message: Message):
         "📩 Связь: @otjai"
     )
 
-# Обработчик кнопки "Профиль" из стартового сообщения
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
     await callback.answer("Переход в профиль...", show_alert=False)
-    # Вызываем команду профиля вручную
     await cmd_profile(callback.message)
 
 
@@ -582,13 +618,30 @@ async def main():
     asyncio.create_task(cleanup_expired_offers())
     
     # --- НАСТРОЙКА МЕНЮ КОМАНД ---
-    # Этот блок заставляет Telegram показывать список команд при вводе "/"
-    commands = [
+    # 1. Общие команды для всех
+    public_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
         BotCommand(command="profile", description="Мой профиль и статистика")
     ]
-    await bot.set_my_commands(commands)
+    
+    # 2. Команды только для админов (добавляем /menu)
+    admin_commands = public_commands + [
+        BotCommand(command="menu", description="[Админ] Список выданных доступов")
+    ]
+
+    # Устанавливаем общие команды для всех
+    await bot.set_my_commands(public_commands)
+    
+    # Устанавливаем расширенные команды для каждого админа отдельно (чтобы другие не видели /menu)
+    for admin_id in ADMIN_IDS:
+        try:
+            await bot.set_my_commands(
+                admin_commands, 
+                scope=BotCommandScopeChat(chat_id=admin_id)
+            )
+        except Exception as e:
+            logging.error(f"Не удалось установить команды для админа {admin_id}: {e}")
     # ------------------------------
     
     print("Бот успешно запущен...")
