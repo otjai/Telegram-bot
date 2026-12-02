@@ -513,7 +513,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
     # --- ИСПРАВЛЕНО: Убрали "Ссылка на подарок", оставили только название ---
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
-        f"{price_str} за ваш уникальный подарок\n\n"
+        f"{price_str} за ваш уникальный подарок\n"
         f"<a href='{nft_link}'>{nft_name}</a>"  # Ссылка скрыта в названии NFT
     )
     if timer_str:
