@@ -693,4 +693,238 @@ async def process_price(message: Message, state: FSMContext):
     )
     await state.set_state(OfferStates.waiting_for_currency)
 
-@dp.callback_query(OfferStates.waiting_for_currency,
+@dp.callback_query(OfferStates.waiting_for_currency, F.data.in_({"curr_stars", "curr_gram"}))
+async def process_currency(callback: CallbackQuery, state: FSMContext):
+    currency = "Stars" if callback.data == "curr_stars" else "Gram"
+    await state.update_data(currency=currency)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"⏱ {OFFER_TTL_MINUTES} минут", callback_data=f"ttl_{OFFER_TTL_MINUTES}")],
+        [InlineKeyboardButton(text="⏱ 3 часа", callback_data="ttl_180")],
+        [InlineKeyboardButton(text="⏱ 24 часа", callback_data="ttl_1440")],
+    ])
+    await callback.message.edit_text(
+        "⏱ Шаг 4 из 4. На сколько времени создать оффер?",
+        reply_markup=keyboard
+    )
+    await state.set_state(OfferStates.waiting_for_ttl)
+    await callback.answer()
+
+@dp.callback_query(OfferStates.waiting_for_ttl, F.data.startswith("ttl_"))
+async def process_ttl(callback: CallbackQuery, state: FSMContext):
+    ttl_minutes = int(callback.data.split("_")[1])
+    if ttl_minutes < OFFER_TTL_MINUTES:
+        ttl_minutes = OFFER_TTL_MINUTES
+    data = await state.get_data()
+    await state.clear()
+    now_ts = int(time.time())
+    expires_ts = now_ts + ttl_minutes * 60
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute(
+            "INSERT INTO offers "
+            "(creator_id, nft_link, nft_name, price, currency, created_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (callback.from_user.id, data['nft_link'], data['nft_name'],
+             data['price'], data['currency'], now_ts, expires_ts)
+        )
+        offer_id = cursor.lastrowid
+        await db.commit()
+    await save_db()
+    await callback.message.edit_text("✅ Оффер создан!")
+    bot_info = await bot.get_me()
+    inline_command = f"@{bot_info.username} offer_{offer_id}"
+    await callback.message.answer(
+        f"🎁 <b>Ваш оффер готов!</b>\n\n"
+        f"ID оффера: <code>{offer_id}</code>\n"
+        f"⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n"
+        f"👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n"
+        f"<code>{inline_command}</code>\n\n"
+        f"<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n"
+        f"📩 Поддержка: {SUPPORT_CONTACT}",
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+# --- ИНЛАЙН-РЕЖИМ ---
+@dp.inline_query()
+async def inline_offer_handler(inline_query: InlineQuery):
+    if not await is_allowed(inline_query.from_user.id):
+        await inline_query.answer([], cache_time=0, is_personal=True)
+        return
+    query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
+    match = re.fullmatch(r'offer_(\d+)', query)
+    if not match:
+        await inline_query.answer([], cache_time=0, is_personal=True)
+        return
+    offer_id = int(match.group(1))
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute(
+            """SELECT o.nft_link, o.nft_name, o.price, o.currency,
+                      o.status, o.creator_id, o.expires_at
+               FROM offers o WHERE o.id = ?""",
+            (offer_id,)
+        )
+        row = await cursor.fetchone()
+    if not row:
+        await inline_query.answer([], cache_time=0, is_personal=True)
+        return
+    nft_link, nft_name, price, currency, status, creator_id, expires_at = row
+    now = int(time.time())
+    is_expired = expires_at is not None and expires_at <= now
+    if status != "pending" or is_expired:
+        if is_expired and status == "pending":
+            async with aiosqlite.connect(DB_NAME) as db:
+                await db.execute(
+                    "UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,)
+                )
+                await db.commit()
+            await save_db()
+        result = InlineQueryResultArticle(
+            id=str(offer_id),
+            title="❌ Оффер больше неактивен",
+            description="Срок действия истёк или оффер отклонён.",
+            input_message_content=InputTextMessageContent(
+                message_text="⛔ Этот оффер больше недействителен."
+            ),
+        )
+        await inline_query.answer([result], cache_time=0, is_personal=True)
+        return
+    if float(price).is_integer():
+        price_formatted = int(price)
+    else:
+        price_formatted = price
+    currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
+    price_str = f"{price_formatted}{currency_formatted}"
+    creator_name = "Пользователь"
+    try:
+        creator = await bot.get_chat(creator_id)
+        if creator.username:
+            creator_name = f"@{creator.username}"
+        elif creator.first_name:
+            creator_name = creator.first_name
+    except Exception:
+        pass
+    left_seconds = max(0, expires_at - now) if expires_at else None
+    if left_seconds is not None:
+        left_min = left_seconds // 60
+        if left_min >= 60:
+            timer_str = f"⏱ Осталось: {left_min // 60} ч. {left_min % 60} мин."
+        else:
+            timer_str = f"⏱ Осталось: {left_min} мин."
+    else:
+        timer_str = ""
+
+    offer_text = (
+        f"🎁 {creator_name} предлагает вам\n"
+        f"{price_str} за ваш уникальный подарок\n"
+        f"<a href='{nft_link}'>{nft_name}</a>"
+    )
+    if timer_str:
+        offer_text += f"\n\n{timer_str}"
+
+    link_preview_options = LinkPreviewOptions(
+        url=nft_link,
+        prefer_large_media=True,
+        show_above_text=False
+    )
+
+    creator_profile_link = f"tg://user?id={creator_id}"
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="✅ Принять", url=creator_profile_link),
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
+        ],
+        [
+            InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")
+        ]
+    ])
+    result = InlineQueryResultArticle(
+        id=str(offer_id),
+        title=f"🎁 Оффер от {creator_name}",
+        description=f"Цена: {price_str} | {nft_name}",
+        input_message_content=InputTextMessageContent(
+            message_text=offer_text,
+            parse_mode="HTML",
+            link_preview_options=link_preview_options
+        ),
+        reply_markup=keyboard
+    )
+    await inline_query.answer([result], cache_time=0, is_personal=True)
+
+# --- ИНСТРУКЦИЯ ---
+@dp.callback_query(F.data.startswith("instruction_"))
+async def instruction_offer(callback: CallbackQuery):
+    instructions = (
+        "📖 Инструкция:\n\n"
+        "1. Жмите «Принять».\n"
+        "2. В профиле выберите «Три точки» - «Отправить подарок».\n"
+        "3. Отправьте нужный NFT.\n\n"
+        "✅ Баланс пополнится автоматически после отправки NFT."
+    )
+    await callback.answer(text=instructions, show_alert=True)
+
+# --- ОТКЛОНИТЬ ---
+@dp.callback_query(F.data.startswith("decline_"))
+async def decline_offer(callback: CallbackQuery):
+    await callback.answer("Вы отклонили оффер.")
+    try:
+        offer_id = callback.data.split("_")[1]
+        async with aiosqlite.connect(DB_NAME) as db:
+            await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
+            await db.commit()
+        await save_db()
+        try:
+            await callback.message.delete()
+        except Exception as delete_err:
+            logging.warning(f"Не удалось удалить сообщение: {delete_err}")
+            try:
+                await callback.message.edit_reply_markup(reply_markup=None)
+            except Exception:
+                pass
+    except Exception as e:
+        logging.error(f"Ошибка в decline_offer: {e}")
+
+# --- ФОНОВАЯ ЗАДАЧА ---
+async def cleanup_expired_offers():
+    while True:
+        try:
+            now_ts = int(time.time())
+            async with aiosqlite.connect(DB_NAME) as db:
+                cursor = await db.execute(
+                    "SELECT COUNT(*) FROM offers WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                    (now_ts,)
+                )
+                count = (await cursor.fetchone())[0]
+                if count > 0:
+                    await db.execute(
+                        "UPDATE offers SET status = 'expired' "
+                        "WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                        (now_ts,)
+                    )
+                    await db.commit()
+                    await save_db()
+        except Exception as e:
+            logging.error(f"cleanup_expired_offers: {e}")
+        await asyncio.sleep(60)
+
+# --- ЗАПУСК ---
+async def main():
+    await init_db()
+    asyncio.create_task(cleanup_expired_offers())
+
+    commands = [
+        BotCommand(command="start", description="Запустить бота / Главное меню"),
+        BotCommand(command="offer", description="Создать новый оффер"),
+        BotCommand(command="prices", description="Тарифы и цены"),
+        BotCommand(command="profile", description="Мой профиль и статистика"),
+        BotCommand(command="terms", description="Пользовательское соглашение"),
+        BotCommand(command="privacy", description="Политика конфиденциальности"),
+        BotCommand(command="menu", description="[Админ] Список выданных доступов"),
+    ]
+    await bot.set_my_commands(commands)
+
+    print("Бот успешно запущен...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    await dp.start_polling(bot) if False else None
+    asyncio.run(main())
