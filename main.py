@@ -14,7 +14,7 @@ from aiogram.types import (
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand, FSInputFile,
     LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
-    PreCheckoutQuery
+    PreCheckoutQuery, WebAppInfo  # <--- ДОБАВЛЕН ИМПОРТ
 )
 
 # --- НАСТРОЙКИ ---
@@ -22,6 +22,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@otjai"
+MINI_APP_URL = "https://rockstarplayerok18-blip.github.io/Offers-new/" # <--- ТВОЯ ССЫЛКА
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -659,9 +660,13 @@ async def handle_of_command(message: Message, command: CommandObject):
         f"⏱ Предложение действует 24 часа."
     )
     
+    # ТУТ ВЫЗОВ MINI APP
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"), 
-         InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_gift_{offer_id}")]
+         InlineKeyboardButton(
+             text="✅ Принять", 
+             web_app=WebAppInfo(url=f"{MINI_APP_URL}?buyer_id={creator_id}")
+         )]
     ])
     
     try:
@@ -674,32 +679,6 @@ async def handle_of_command(message: Message, command: CommandObject):
         )
     except Exception as e:
         logging.error(f"Ошибка отправки оффера: {e}")
-
-# --- ОБРАБОТКА КНОПКИ ПРИНЯТЬ (SEND_GIFT) ---
-@dp.callback_query(F.data.startswith("accept_gift_"))
-async def accept_gift_offer(callback: CallbackQuery):
-    offer_id = callback.data.split("_")[2]
-    
-    async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT creator_id, nft_link, nft_name FROM offers WHERE id = ?", (offer_id,))
-        row = await cursor.fetchone()
-        
-    if not row:
-        await callback.answer("Оффер не найден", show_alert=True)
-        return
-        
-    creator_id, nft_link, nft_name = row
-    
-    try:
-        await bot.send_gift(
-            user_id=callback.from_user.id,
-            gift_id=nft_link, 
-            text=f"Отправьте подарок за оффер #{offer_id}"
-        )
-        await callback.answer()
-    except Exception as e:
-        logging.error(f"Ошибка send_gift: {e}")
-        await callback.answer("❌ Telegram отклонил запрос. Возможно, требуется бизнес-режим или официальный gift_id.", show_alert=True)
 
 # --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
