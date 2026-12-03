@@ -14,7 +14,7 @@ from aiogram.types import (
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand, FSInputFile,
     LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
-    PreCheckoutQuery, WebAppInfo
+    PreCheckoutQuery
 )
 
 # --- НАСТРОЙКИ ---
@@ -22,9 +22,6 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@otjai"
-
-# НОВАЯ ССЫЛКА НА MINI APP
-MINI_APP_URL = "https://otjai.github.io/Telegram-bot/"
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -622,7 +619,8 @@ async def process_vip_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(
         f"🎁 <b>Ваш оффер готов!</b>\n\n"
         f"👉 Скопируйте эту команду и отправьте её в чат с продавцом:\n\n"
-        f"<code>/of {offer_id}</code>",
+        f"<code>/of {offer_id}</code>\n\n"
+        f"<i>(Нажмите на текст выше, чтобы скопировать)</i>",
         parse_mode="HTML"
     )
     await callback.answer()
@@ -662,13 +660,10 @@ async def handle_of_command(message: Message, command: CommandObject):
         f"⏱ Предложение действует 24 часа."
     )
     
-    # ТУТ ВЫЗОВ MINI APP С ПЕРЕДАЧЕЙ ID ПОКУПАТЕЛЯ
+    # Кнопка Принять ведет напрямую в профиль создателя оффера
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"), 
-         InlineKeyboardButton(
-             text="✅ Принять", 
-             web_app=WebAppInfo(url=f"{MINI_APP_URL}?buyer_id={creator_id}")
-         )]
+         InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}")]
     ])
     
     try:
