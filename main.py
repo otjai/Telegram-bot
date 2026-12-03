@@ -313,6 +313,7 @@ async def confirm_order(callback: CallbackQuery):
     user_id = callback.from_user.id
 
     if t["currency"] == "stars":
+        # Отправляем инвойс на оплату Stars
         await bot.send_invoice(
             chat_id=user_id,
             title=t["title"],
@@ -325,6 +326,7 @@ async def confirm_order(callback: CallbackQuery):
         )
         await callback.answer("Счет отправлен!", show_alert=False)
     else:
+        # Заглушка для СБП
         now_ts = int(time.time())
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (user_id, tariff_id, t["amount"], t["currency"], now_ts))
@@ -468,7 +470,7 @@ async def process_check_profile(callback: CallbackQuery):
     await callback.answer("Переход в профиль...", show_alert=False)
     await cmd_profile(callback.message)
 
-# --- СОЗДАНИЕ ОБЫЧНОГО ОФФЕРА ---
+# --- СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("offer"))
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
@@ -598,11 +600,10 @@ async def inline_offer_handler(inline_query: InlineQuery):
         offer_text += f"\n\n{timer_str}"
     link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
     creator_profile_link = f"tg://user?id={creator_id}"
-    
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")]
+        [InlineKeyboardButton(text="✅ Принять", url=creator_profile_link), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")],
+        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
     ])
-    
     result = InlineQueryResultArticle(
         id=str(offer_id), 
         title=f"🎁 Оффер от {creator_name}", 
@@ -615,6 +616,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
         reply_markup=keyboard
     )
     await inline_query.answer([result], cache_time=0, is_personal=True)
+
+# --- ИНСТРУКЦИЯ ---
+@dp.callback_query(F.data.startswith("instruction_"))
+async def instruction_offer(callback: CallbackQuery):
+    instructions = "📖 Инструкция:\n\n1. Жмите «Принять».\n2. В профиле выберите «Три точки» - «Отправить подарок».\n3. Отправьте нужный NFT.\n\n✅ Баланс пополнится автоматически после отправки NFT."
+    await callback.answer(text=instructions, show_alert=True)
 
 # --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
