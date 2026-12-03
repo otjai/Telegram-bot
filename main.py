@@ -41,14 +41,14 @@ async def save_db():
         if os.path.exists(DB_NAME):
             file_to_send = FSInputFile(DB_NAME, filename="offers.db")
             msg = await bot.send_document(
-                chat_id=STORAGE_CHAT_ID, 
-                document=file_to_send, 
+                chat_id=STORAGE_CHAT_ID,
+                document=file_to_send,
                 disable_notification=True,
                 caption="Актуальная база данных"
             )
             await bot.pin_chat_message(
-                chat_id=STORAGE_CHAT_ID, 
-                message_id=msg.message_id, 
+                chat_id=STORAGE_CHAT_ID,
+                message_id=msg.message_id,
                 disable_notification=True
             )
     except Exception as e:
@@ -649,7 +649,7 @@ async def cleanup_expired_offers():
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
-    
+
     commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
@@ -657,9 +657,9 @@ async def main():
         BotCommand(command="menu", description="[Админ] Список выданных доступов")
     ]
     await bot.set_my_commands(commands)
-    
+
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    asyncio.run(main())п
+    asyncio.run(main())
