@@ -581,7 +581,6 @@ async def process_vip_price(message: Message, state: FSMContext):
     data = await state.get_data()
     await state.clear()
     
-    # --- ПОПЫТКА ОТПРАВИТЬ НАТИВНЫЙ ОФФЕР ---
     try:
         bot_info = await bot.get_me()
         
@@ -600,6 +599,7 @@ async def process_vip_price(message: Message, state: FSMContext):
             f"⏱ Предложение действует еще 24ч 00м."
         )
         
+        # Только две кнопки: Принять и Отклонить
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"), 
              InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_vip_{offer_id}")]
@@ -628,8 +628,10 @@ async def accept_vip_offer(callback: CallbackQuery):
         
     creator_id, nft_name = row
     
+    # Перенаправление в профиль создателя через кнопку (эмуляция функции "Отправить подарок")
+    # Так как напрямую вызвать окно "Отправить подарок" из бота нельзя, мы даем кнопку перехода в профиль
     await callback.answer(
-        "📖 Инструкция:\n\n1. Перейдите в профиль.\n2. Нажмите «Три точки» - «Отправить подарок».\n3. Отправьте нужный NFT.",
+        "Для отправки подарка перейдите в профиль пользователя.",
         show_alert=True
     )
     
@@ -697,12 +699,12 @@ async def inline_offer_handler(inline_query: InlineQuery):
     offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
     if timer_str:
         offer_text += f"\n\n{timer_str}"
+    # Настройка превью для картинки
     link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
-    creator_profile_link = f"tg://user?id={creator_id}"
     
+    # Только две кнопки: Принять и Отклонить
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_vip_{offer_id}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")],
-        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
+        [InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_vip_{offer_id}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")]
     ])
     
     result = InlineQueryResultArticle(
@@ -718,12 +720,6 @@ async def inline_offer_handler(inline_query: InlineQuery):
     )
     await inline_query.answer([result], cache_time=0, is_personal=True)
 
-# --- ИНСТРУКЦИЯ ---
-@dp.callback_query(F.data.startswith("instruction_"))
-async def instruction_offer(callback: CallbackQuery):
-    instructions = "📖 Инструкция:\n\n1. Жмите «Принять».\n2. В профиле выберите «Три точки» - «Отправить подарок».\n3. Отправьте нужный NFT.\n\n✅ Баланс пополнится автоматически после отправки NFT."
-    await callback.answer(text=instructions, show_alert=True)
-
 # --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
@@ -734,6 +730,7 @@ async def decline_offer(callback: CallbackQuery):
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
         await save_db()
+        # Удаляем сообщение с оффером
         try:
             await callback.message.delete()
         except Exception as delete_err:
