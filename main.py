@@ -262,13 +262,13 @@ async def cmd_profile(message: Message):
             )
             row = await cursor.fetchone()
         if not row:
-            access_text = "❌ <b>Доступ отсутствует</b>\n<b>Оплата у менеджера 👇</b> @otjai"
+            access_text = "❌ <b>Доступ отсутствует</b>"
         else:
             expires_at = row[0]
             if expires_at is None:
                 access_text = "✅ Доступ: <b>навсегда</b>"
             elif expires_at <= int(time.time()):
-                access_text = "❌ <b>Доступ истёк</b>\n<b>Оплата у менеджера 👇</b> @otjai"
+                access_text = "❌ <b>Доступ истёк</b>"
             else:
                 until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
                 left = expires_at - int(time.time())
@@ -302,7 +302,49 @@ async def cmd_profile(message: Message):
         f"• Истекло: {stats.get('expired', 0)}\n\n"
         f"📩 Связь: @otjai"
     )
-    await message.answer(text, parse_mode="HTML")
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💳 Оплатить", callback_data="pay_menu")]
+    ])
+    await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
+
+# --- ОПЛАТА ---
+@dp.callback_query(F.data == "pay_menu")
+async def pay_menu(callback: CallbackQuery):
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⭐ Stars", callback_data="pay_stars")],
+        [InlineKeyboardButton(text="💳 СБП", callback_data="pay_sbp")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_profile")],
+    ])
+    await callback.message.edit_text(
+        "💳 <b>Выберите способ оплаты:</b>\n\n"
+        "⭐ <b>Stars</b> — оплата звёздами Telegram\n"
+        "💳 <b>СБП</b> — оплата по СБП (перевод)",
+        parse_mode="HTML",
+        reply_markup=keyboard
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data == "pay_stars")
+async def pay_stars(callback: CallbackQuery):
+    # TODO: вставьте здесь логику оплаты Stars (send_invoice / pre_checkout)
+    await callback.answer(
+        "⭐ Оплата Stars: свяжитесь с @otjai для выставления счёта.",
+        show_alert=True
+    )
+
+@dp.callback_query(F.data == "pay_sbp")
+async def pay_sbp(callback: CallbackQuery):
+    # TODO: вставьте здесь ссылку/реквизиты для СБП
+    await callback.answer(
+        "💳 Оплата СБП: свяжитесь с @otjai для получения реквизитов.",
+        show_alert=True
+    )
+
+@dp.callback_query(F.data == "back_to_profile")
+async def back_to_profile(callback: CallbackQuery):
+    await callback.message.delete()
+    await cmd_profile(callback.message)
+    await callback.answer()
 
 # --- СТАРТ ---
 @dp.message(Command("start"))
@@ -510,11 +552,10 @@ async def inline_offer_handler(inline_query: InlineQuery):
     else:
         timer_str = ""
 
-    # --- ИСПРАВЛЕНО: Убрали "Ссылка на подарок", оставили только название ---
     offer_text = (
         f"🎁 {creator_name} предлагает вам\n"
         f"{price_str} за ваш уникальный подарок\n"
-        f"<a href='{nft_link}'>{nft_name}</a>"  # Ссылка скрыта в названии NFT
+        f"<a href='{nft_link}'>{nft_name}</a>"
     )
     if timer_str:
         offer_text += f"\n\n{timer_str}"
@@ -621,4 +662,4 @@ async def main():
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main())п
