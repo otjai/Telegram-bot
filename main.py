@@ -346,7 +346,6 @@ async def confirm_order(callback: CallbackQuery):
 # 1. Обязательный обработчик Pre-checkout (подтверждаем готовность принять платеж)
 @dp.pre_checkout_query()
 async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
-    # Здесь можно добавить проверку (например, не купил ли он уже), но пока просто OK
     await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
 
 # 2. Обработчик успешной оплаты
@@ -419,9 +418,10 @@ async def back_to_profile(callback: CallbackQuery):
     await cmd_profile(callback.message)
     await callback.answer()
 
-# --- СТАРТ ---
+# --- СТАРТ (ОБНОВЛЕННЫЙ) ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
+    # Формируем ОДНО сообщение с цитатой внутри
     if not await is_allowed(message.from_user.id):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
@@ -429,9 +429,43 @@ async def cmd_start(message: Message):
             [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
             [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
         ])
-        await message.answer(f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\nЭтот бот помогает создавать офферы (предложения) на покупку NFT-подарков и отправлять их прямо в чат.\n\n🔐 <b>Доступ закрыт</b> — для использования бота нужно приобрести тариф.\n\n📌 Что вы получаете:\n• Создание офферов с ценой в Stars ⭐ и Gram 💎\n• Отправка через inline-режим\n• Оффер живёт {OFFER_TTL_MINUTES} минут\n\n👇 Выберите действие:", parse_mode="HTML", reply_markup=keyboard)
+        
+        text = (
+            f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
+            f"Этот бот помогает создавать офферы (предложения) на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
+            f"🔐 <b>Доступ закрыт</b> — для использования бота нужно приобрести тариф.\n\n"
+            f"<blockquote>📌 <b>Что умеет бот:</b>\n"
+            f"• Создавать офферы с указанием цены\n"
+            f"• Работать с валютой Stars ⭐ и Gram 💎\n"
+            f"• Отправлять офферы через inline-режим\n"
+            f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
+            f"➡️ /offer — создать оффер\n"
+            f"➡️ /profile — ваш профиль и статистика\n"
+            f"➡️ /prices — тарифы и цены\n"
+            f"➡️ /terms — пользовательское соглашение\n"
+            f"➡️ /privacy — политика конфиденциальности\n\n"
+            f"📩 Поддержка: {SUPPORT_CONTACT}"
+        )
+        await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
         return
-    await message.answer(f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\nВы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n📌 Что умеет бот:\n• Создавать офферы с указанием цены\n• Работать с валютой Stars ⭐ и Gram 💎\n• Отправлять офферы через inline-режим\n• Оффер живёт {OFFER_TTL_MINUTES} мин.\n\n➡️ /offer — создать оффер\n➡️ /profile — ваш профиль и статистика\n➡️ /prices — тарифы и цены\n➡️ /terms — пользовательское соглашение\n➡️ /privacy — политика конфиденциальности\n\n📩 Поддержка: {SUPPORT_CONTACT}", parse_mode="HTML", reply_markup=main_menu_kb())
+
+    # Для тех, у кого есть доступ
+    text = (
+        f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
+        f"Вы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
+        f"<blockquote>📌 <b>Что умеет бот:</b>\n"
+        f"• Создавать офферы с указанием цены\n"
+        f"• Работать с валютой Stars ⭐ и Gram 💎\n"
+        f"• Отправлять офферы через inline-режим\n"
+        f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
+        f"➡️ /offer — создать оффер\n"
+        f"➡️ /profile — ваш профиль и статистика\n"
+        f"➡️ /prices — тарифы и цены\n"
+        f"➡️ /terms — пользовательское соглашение\n"
+        f"➡️ /privacy — политика конфиденциальности\n\n"
+        f"📩 Поддержка: {SUPPORT_CONTACT}"
+    )
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 @dp.message(Command("prices"))
 async def cmd_prices(message: Message):
