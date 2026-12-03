@@ -6,7 +6,7 @@ import time
 import aiosqlite
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -116,6 +116,8 @@ class OfferStates(StatesGroup):
     waiting_for_ttl = State()
     waiting_for_vip_gift_link = State()
     waiting_for_vip_price = State()
+    waiting_for_vip_currency = State()
+    waiting_for_vip_ttl = State()
 
 # --- КНОПКИ ---
 def main_menu_kb():
@@ -543,13 +545,13 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(f"🎁 <b>Ваш оффер готов!</b>\n\nID оффера: <code>{offer_id}</code>\n⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n<code>{inline_command}</code>\n\n<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n📩 Поддержка: {SUPPORT_CONTACT}", parse_mode="HTML")
     await callback.answer()
 
-# --- СОЗДАНИЕ VIP-ОФФЕРА (НАТИВНЫЙ) ---
+# --- СОЗДАНИЕ VIP-ОФФЕРА ---
 @dp.message(Command("offervip"))
 async def cmd_create_vip(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ <b>Доступ закрыт.</b>\n\nДля использования бота необходимо приобрести тариф.", parse_mode="HTML")
         return
-    await message.answer("🛠 Создание VIP-оффера\n\n🔗 Шаг 1 из 2. Отправьте ссылку на NFT-подарок.")
+    await message.answer("🛠 Создание VIP-оффера\n\n🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок.")
     await state.set_state(OfferStates.waiting_for_vip_gift_link)
 
 @dp.message(OfferStates.waiting_for_vip_gift_link)
@@ -563,7 +565,7 @@ async def process_vip_gift_link(message: Message, state: FSMContext):
     
     gift_name = link.split('/')[-1]
     await state.update_data(nft_link=link, nft_name=gift_name)
-    await message.answer(f"✅ Подарок: {gift_name}\n\n💰 Шаг 2 из 2. Укажите цену в Stars (только цифры):")
+    await message.answer(f"✅ Подарок: {gift_name}\n\n💰 Шаг 2 из 4. Укажите цену в Stars (только цифры):")
     await state.set_state(OfferStates.waiting_for_vip_price)
 
 @dp.message(OfferStates.waiting_for_vip_price)
@@ -578,147 +580,126 @@ async def process_vip_price(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Введите целое положительное число (например, 2000):")
         return
     
+    await state.update_data(price=price)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Stars ⭐", callback_data="vip_curr_stars"), InlineKeyboardButton(text="Gram 💎", callback_data="vip_curr_gram")]])
+    await message.answer("💱 Шаг 3 из 4. Выберите валюту:", reply_markup=keyboard)
+    await state.set_state(OfferStates.waiting_for_vip_currency)
+
+@dp.callback_query(OfferStates.waiting_for_vip_currency, F.data.in_({"vip_curr_stars", "vip_curr_gram"}))
+async def process_vip_currency(callback: CallbackQuery, state: FSMContext):
+    currency = "Stars" if callback.data == "vip_curr_stars" else "Gram"
+    await state.update_data(currency=currency)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"⏱ {OFFER_TTL_MINUTES} минут", callback_data=f"vip_ttl_{OFFER_TTL_MINUTES}")],
+        [InlineKeyboardButton(text="⏱ 3 часа", callback_data="vip_ttl_180")],
+        [InlineKeyboardButton(text="⏱ 24 часа", callback_data="vip_ttl_1440")],
+    ])
+    await callback.message.edit_text("⏱ Шаг 4 из 4. На сколько времени создать оффер?", reply_markup=keyboard)
+    await state.set_state(OfferStates.waiting_for_vip_ttl)
+    await callback.answer()
+
+@dp.callback_query(OfferStates.waiting_for_vip_ttl, F.data.startswith("vip_ttl_"))
+async def process_vip_ttl(callback: CallbackQuery, state: FSMContext):
+    ttl_minutes = int(callback.data.split("_")[2])
+    if ttl_minutes < OFFER_TTL_MINUTES: ttl_minutes = OFFER_TTL_MINUTES
     data = await state.get_data()
     await state.clear()
     
-    try:
-        bot_info = await bot.get_me()
-        
-        now_ts = int(time.time())
-        expires_ts = now_ts + 86400 # 24 часа
-        async with aiosqlite.connect(DB_NAME) as db:
-            cursor = await db.execute("INSERT INTO offers (creator_id, nft_link, nft_name, price, currency, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (message.from_user.id, data['nft_link'], data['nft_name'], price, "Stars", now_ts, expires_ts))
-            offer_id = cursor.lastrowid
-            await db.commit()
-        await save_db()
-        
-        offer_text = (
-            f"🎁 Пользователь @{message.from_user.username or message.from_user.id} "
-            f"предлагает вам <b>{price} ⭐</b> за подарок "
-            f"<b>\"{data['nft_name']}\"</b>.\n\n"
-            f"⏱ Предложение действует еще 24ч 00м."
-        )
-        
-        # Только две кнопки: Принять и Отклонить
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"), 
-             InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_vip_{offer_id}")]
-        ])
-        
-        await message.answer(offer_text, parse_mode="HTML", reply_markup=keyboard)
-        
-        inline_command = f"@{bot_info.username} offer_{offer_id}"
-        await message.answer(f"👉 Чтобы отправить этот оффер в другой чат, скопируйте и вставьте:\n\n<code>{inline_command}</code>", parse_mode="HTML")
-
-    except Exception as e:
-        logging.error(f"Ошибка при создании VIP-оффера: {e}")
-        await message.answer(f"❌ Произошла ошибка при создании оффера. Попробуйте позже.")
-
-# --- ОБРАБОТКА КНОПКИ "ПРИНЯТЬ" ДЛЯ VIP ---
-@dp.callback_query(F.data.startswith("accept_vip_"))
-async def accept_vip_offer(callback: CallbackQuery):
-    offer_id = callback.data.split("_")[2]
+    now_ts = int(time.time())
+    expires_ts = now_ts + ttl_minutes * 60
+    
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT creator_id, nft_name FROM offers WHERE id = ?", (offer_id,))
+        cursor = await db.execute("INSERT INTO offers (creator_id, nft_link, nft_name, price, currency, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (callback.from_user.id, data['nft_link'], data['nft_name'], data['price'], data['currency'], now_ts, expires_ts))
+        offer_id = cursor.lastrowid
+        await db.commit()
+    await save_db()
+    
+    await callback.message.edit_text("✅ VIP-оффер создан!")
+    
+    await callback.message.answer(
+        f"🎁 <b>Ваш оффер готов!</b>\n\n"
+        f"👉 Скопируйте эту команду и отправьте её в чат с продавцом:\n\n"
+        f"<code>/of {offer_id}</code>",
+        parse_mode="HTML"
+    )
+    await callback.answer()
+
+# --- ПЕРЕХВАТ КОМАНДЫ /of В ЧАТЕ ---
+@dp.message(Command("of"))
+async def handle_of_command(message: Message, command: CommandObject):
+    if not command.args: return
+    try:
+        offer_id = int(command.args)
+    except ValueError:
+        return
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute("SELECT nft_link, nft_name, price, currency, status, creator_id, expires_at FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
     
+    if not row: return
+    nft_link, nft_name, price, currency, status, creator_id, expires_at = row
+    
+    if status != "pending" or (expires_at and expires_at <= int(time.time())):
+        try: await message.delete()
+        except: pass
+        return
+
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    price_formatted = int(price) if float(price).is_integer() else price
+    currency_str = "⭐" if currency == "Stars" else "💎"
+    
+    offer_text = (
+        f"🎁 Пользователь предлагает вам <b>{price_formatted} {currency_str}</b> за подарок "
+        f"<b>\"{nft_name}\"</b>.\n\n"
+        f"⏱ Предложение действует 24 часа."
+    )
+    
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"), 
+         InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_gift_{offer_id}")]
+    ])
+    
+    try:
+        await bot.send_message(
+            chat_id=message.chat.id,
+            text=offer_text,
+            parse_mode="HTML",
+            reply_markup=keyboard,
+            link_preview_options=LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
+        )
+    except Exception as e:
+        logging.error(f"Ошибка отправки оффера: {e}")
+
+# --- ОБРАБОТКА КНОПКИ ПРИНЯТЬ (SEND_GIFT) ---
+@dp.callback_query(F.data.startswith("accept_gift_"))
+async def accept_gift_offer(callback: CallbackQuery):
+    offer_id = callback.data.split("_")[2]
+    
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute("SELECT creator_id, nft_link, nft_name FROM offers WHERE id = ?", (offer_id,))
+        row = await cursor.fetchone()
+        
     if not row:
         await callback.answer("Оффер не найден", show_alert=True)
         return
         
-    creator_id, nft_name = row
+    creator_id, nft_link, nft_name = row
     
-    # Перенаправление в профиль создателя через кнопку (эмуляция функции "Отправить подарок")
-    # Так как напрямую вызвать окно "Отправить подарок" из бота нельзя, мы даем кнопку перехода в профиль
-    await callback.answer(
-        "Для отправки подарка перейдите в профиль пользователя.",
-        show_alert=True
-    )
-    
-    await callback.message.answer(
-        f"👇 Нажмите на кнопку ниже, чтобы перейти в профиль и отправить подарок:",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="👤 Перейти в профиль", url=f"tg://user?id={creator_id}")]
-        ])
-    )
-
-# --- ИНЛАЙН-РЕЖИМ ---
-@dp.inline_query()
-async def inline_offer_handler(inline_query: InlineQuery):
-    if not await is_allowed(inline_query.from_user.id):
-        await inline_query.answer([], cache_time=0, is_personal=True)
-        return
-    query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
-    match = re.fullmatch(r'offer_(\d+)', query)
-    if not match:
-        await inline_query.answer([], cache_time=0, is_personal=True)
-        return
-    offer_id = int(match.group(1))
-    async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.expires_at FROM offers o WHERE o.id = ?", (offer_id,))
-        row = await cursor.fetchone()
-    if not row:
-        await inline_query.answer([], cache_time=0, is_personal=True)
-        return
-    nft_link, nft_name, price, currency, status, creator_id, expires_at = row
-    now = int(time.time())
-    is_expired = expires_at is not None and expires_at <= now
-    if status != "pending" or is_expired:
-        if is_expired and status == "pending":
-            async with aiosqlite.connect(DB_NAME) as db:
-                await db.execute("UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,))
-                await db.commit()
-            await save_db()
-        result = InlineQueryResultArticle(id=str(offer_id), title="❌ Оффер больше неактивен", description="Срок действия истёк или оффер отклонён.", input_message_content=InputTextMessageContent(message_text="⛔ Этот оффер больше недействителен."))
-        await inline_query.answer([result], cache_time=0, is_personal=True)
-        return
-    if float(price).is_integer():
-        price_formatted = int(price)
-    else:
-        price_formatted = price
-    currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
-    price_str = f"{price_formatted}{currency_formatted}"
-    creator_name = "Пользователь"
     try:
-        creator = await bot.get_chat(creator_id)
-        if creator.username:
-            creator_name = f"@{creator.username}"
-        elif creator.first_name:
-            creator_name = creator.first_name
-    except Exception:
-        pass
-    left_seconds = max(0, expires_at - now) if expires_at else None
-    if left_seconds is not None:
-        left_min = left_seconds // 60
-        if left_min >= 60:
-            timer_str = f"⏱ Осталось: {left_min // 60} ч. {left_min % 60} мин."
-        else:
-            timer_str = f"⏱ Осталось: {left_min} мин."
-    else:
-        timer_str = ""
-    offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
-    if timer_str:
-        offer_text += f"\n\n{timer_str}"
-    # Настройка превью для картинки
-    link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
-    
-    # Только две кнопки: Принять и Отклонить
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_vip_{offer_id}"), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")]
-    ])
-    
-    result = InlineQueryResultArticle(
-        id=str(offer_id), 
-        title=f"🎁 Оффер от {creator_name}", 
-        description=f"Цена: {price_str} | {nft_name}", 
-        input_message_content=InputTextMessageContent(
-            message_text=offer_text, 
-            parse_mode="HTML", 
-            link_preview_options=link_preview_options
-        ), 
-        reply_markup=keyboard
-    )
-    await inline_query.answer([result], cache_time=0, is_personal=True)
+        await bot.send_gift(
+            user_id=callback.from_user.id,
+            gift_id=nft_link, 
+            text=f"Отправьте подарок за оффер #{offer_id}"
+        )
+        await callback.answer()
+    except Exception as e:
+        logging.error(f"Ошибка send_gift: {e}")
+        await callback.answer("❌ Telegram отклонил запрос. Возможно, требуется бизнес-режим или официальный gift_id.", show_alert=True)
 
 # --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
@@ -730,7 +711,6 @@ async def decline_offer(callback: CallbackQuery):
             await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
             await db.commit()
         await save_db()
-        # Удаляем сообщение с оффером
         try:
             await callback.message.delete()
         except Exception as delete_err:
