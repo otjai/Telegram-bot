@@ -1,3 +1,8 @@
+Понял вас. Я оставил команду /menu видимой только для администраторов, а команды /terms и /privacy полностью скрыл из списка (но они продолжат работать, если ввести их вручную).
+
+Вот полный исправленный код:
+
+```python
 import asyncio
 import logging
 import os
@@ -520,7 +525,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
         [InlineKeyboardButton(text="✅ Принять", url=creator_profile_link), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")],
         [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
     ])
-    result = InlineQueryResultArticle(id=str(offer_id), title=f"🎁 Оффер от {creator_name}", description=f"Цена: {price_str} | {nft_name}", input_message_content=InputTextMessageContent(message_text=offer_text, parse_mode="HTML", link_preview_options=link_preview_options), reply_markup=keyboard)
+    result = InlineQueryResultArticle(id=str(offer_id), title=f"🎁 Оффер от {creator_name}", description=f"Цена: {price_str} | {nft_name}", input_text_message_content=InputTextMessageContent(message_text=offer_text, parse_mode="HTML", link_preview_options=link_preview_options), reply_markup=keyboard)
     await inline_query.answer([result], cache_time=0, is_personal=True)
 
 # --- ИНСТРУКЦИЯ ---
@@ -571,14 +576,12 @@ async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
     
-    # 1. Команды для ВСЕХ пользователей
+    # 1. Команды для ВСЕХ пользователей (без terms, privacy и menu)
     user_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
         BotCommand(command="prices", description="Тарифы и цены"),
         BotCommand(command="profile", description="Мой профиль и статистика"),
-        BotCommand(command="terms", description="Пользовательское соглашение"),
-        BotCommand(command="privacy", description="Политика конфиденциальности"),
     ]
     await bot.set_my_commands(user_commands)
     
