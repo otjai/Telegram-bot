@@ -13,7 +13,7 @@ from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand, FSInputFile,
-    LinkPreviewOptions
+    LinkPreviewOptions, BotCommandScopeChat
 )
 
 # --- НАСТРОЙКИ ---
@@ -570,16 +570,28 @@ async def cleanup_expired_offers():
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
-    commands = [
+    
+    # 1. Команды для ВСЕХ пользователей
+    user_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
         BotCommand(command="prices", description="Тарифы и цены"),
         BotCommand(command="profile", description="Мой профиль и статистика"),
         BotCommand(command="terms", description="Пользовательское соглашение"),
         BotCommand(command="privacy", description="Политика конфиденциальности"),
+    ]
+    await bot.set_my_commands(user_commands)
+    
+    # 2. Команды ТОЛЬКО для админов (добавляем /menu)
+    admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
     ]
-    await bot.set_my_commands(commands)
+    for admin_id in ADMIN_IDS:
+        await bot.set_my_commands(
+            commands=admin_commands,
+            scope=BotCommandScopeChat(chat_id=admin_id)
+        )
+        
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
 
