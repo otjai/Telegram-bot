@@ -318,15 +318,15 @@ async def confirm_order(callback: CallbackQuery):
             chat_id=user_id,
             title=t["title"],
             description=f"Доступ: {'навсегда' if t['days'] == 0 else str(t['days']) + ' дней'}",
-            payload=tariff_id, # В payload передаем ID тарифа
-            provider_token="", # Для Stars оставляем пустым
-            currency="XTR",    # XTR - код валюты Telegram Stars
+            payload=tariff_id,
+            provider_token="",
+            currency="XTR",
             prices=[LabeledPrice(label=t["title"], amount=t["amount"])],
             start_parameter="create_invoice"
         )
         await callback.answer("Счет отправлен!", show_alert=False)
     else:
-        # Заглушка для СБП (в реальности здесь должен быть платежный шлюз)
+        # Заглушка для СБП
         now_ts = int(time.time())
         async with aiosqlite.connect(DB_NAME) as db:
             await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (user_id, tariff_id, t["amount"], t["currency"], now_ts))
@@ -342,18 +342,15 @@ async def confirm_order(callback: CallbackQuery):
         await callback.answer("Оплата успешна!", show_alert=False)
 
 # --- ОБРАБОТКА ПЛАТЕЖЕЙ TELEGRAM STARS ---
-
-# 1. Обязательный обработчик Pre-checkout (подтверждаем готовность принять платеж)
 @dp.pre_checkout_query()
 async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
     await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
 
-# 2. Обработчик успешной оплаты
 @dp.message(F.successful_payment)
 async def process_successful_payment(message: Message):
     payment = message.successful_payment
     user_id = message.from_user.id
-    tariff_id = payment.invoice_payload # Достаем ID тарифа, который передавали в payload
+    tariff_id = payment.invoice_payload
     
     if tariff_id not in TARIFFS:
         logging.error(f"Неизвестный тариф в платеже: {tariff_id}")
@@ -362,14 +359,12 @@ async def process_successful_payment(message: Message):
     t = TARIFFS[tariff_id]
     now_ts = int(time.time())
 
-    # Записываем заказ в БД и выдаем доступ
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'paid', ?)", (user_id, tariff_id, t["amount"], "stars", now_ts))
         await db.commit()
     
     await grant_access(user_id, t["days"])
 
-    # Обновляем статус заказа
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
         await db.commit()
@@ -418,10 +413,9 @@ async def back_to_profile(callback: CallbackQuery):
     await cmd_profile(callback.message)
     await callback.answer()
 
-# --- СТАРТ (ОБНОВЛЕННЫЙ) ---
+# --- СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
-    # Формируем ОДНО сообщение с цитатой внутри
     if not await is_allowed(message.from_user.id):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
@@ -449,7 +443,6 @@ async def cmd_start(message: Message):
         await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
         return
 
-    # Для тех, у кого есть доступ
     text = (
         f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
         f"Вы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
@@ -611,7 +604,17 @@ async def inline_offer_handler(inline_query: InlineQuery):
         [InlineKeyboardButton(text="✅ Принять", url=creator_profile_link), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")],
         [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
     ])
-    result = InlineQueryResultArticle(id=str(offer_id), title=f"🎁 Оффер от {creator_name}", description=f"Цена: {price_str} | {nft_name}", input_text_message_content=InputTextMessageContent(message_text=offer_text, parse_mode="HTML", link_preview_options=link_preview_options), reply_markup=keyboard)
+    result = InlineQueryResultArticle(
+        id=str(offer_id), 
+        title=f"🎁 Оффер от {creator_name}", 
+        description=f"Цена: {price_str} | {nft_name}", 
+        input_message_content=InputTextMessageContent(
+            message_text=offer_text, 
+            parse_mode="HTML", 
+            link_preview_options=link_preview_options
+        ), 
+        reply_markup=keyboard
+    )
     await inline_query.answer([result], cache_time=0, is_personal=True)
 
 # --- ИНСТРУКЦИЯ ---
