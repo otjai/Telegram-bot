@@ -434,7 +434,7 @@ async def cmd_start(message: Message):
             f"• Отправлять офферы через inline-режим\n"
             f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
             f"➡️ /offer — создать оффер\n"
-            f"➡️ /offerVIP — создать VIP-оффер (нативный)\n"
+            f"➡️ /offervip — создать VIP-оффер (нативный)\n"
             f"➡️ /profile — ваш профиль и статистика\n"
             f"➡️ /prices — тарифы и цены\n"
             f"➡️ /terms — пользовательское соглашение\n"
@@ -453,7 +453,7 @@ async def cmd_start(message: Message):
         f"• Отправлять офферы через inline-режим\n"
         f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
         f"➡️ /offer — создать оффер\n"
-        f"➡️ /offerVIP — создать VIP-оффер (нативный)\n"
+        f"➡️ /offervip — создать VIP-оффер (нативный)\n"
         f"➡️ /profile — ваш профиль и статистика\n"
         f"➡️ /prices — тарифы и цены\n"
         f"➡️ /terms — пользовательское соглашение\n"
@@ -544,7 +544,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 # --- СОЗДАНИЕ VIP-ОФФЕРА (НАТИВНЫЙ) ---
-@dp.message(Command("offerVIP"))
+@dp.message(Command("offervip"))
 async def cmd_create_vip(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ <b>Доступ закрыт.</b>\n\nДля использования бота необходимо приобрести тариф.", parse_mode="HTML")
@@ -583,16 +583,8 @@ async def process_vip_price(message: Message, state: FSMContext):
     
     # --- ПОПЫТКА ОТПРАВИТЬ НАТИВНЫЙ ОФФЕР ---
     try:
-        # В библиотеке aiogram 3.7+ может быть метод для нативных офферов.
-        # Поскольку точный синтаксис может меняться, мы используем try/except.
-        
-        # В реальности Telegram Bot API требует точный цифровой gift_id, 
-        # который невозможно получить просто из ссылки https://t.me/nft/...
-        # Поэтому мы эмулируем нативный оффер через обычный инлайн с кнопкой-ссылкой.
-        
         bot_info = await bot.get_me()
         
-        # Создаем оффер в БД
         now_ts = int(time.time())
         expires_ts = now_ts + 86400 # 24 часа
         async with aiosqlite.connect(DB_NAME) as db:
@@ -601,7 +593,6 @@ async def process_vip_price(message: Message, state: FSMContext):
             await db.commit()
         await save_db()
         
-        # Создаем сообщение, которое выглядит как нативный оффер
         offer_text = (
             f"🎁 Пользователь @{message.from_user.username or message.from_user.id} "
             f"предлагает вам <b>{price} ⭐</b> за подарок "
@@ -614,10 +605,8 @@ async def process_vip_price(message: Message, state: FSMContext):
              InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_vip_{offer_id}")]
         ])
         
-        # Отправляем сообщение пользователю
         await message.answer(offer_text, parse_mode="HTML", reply_markup=keyboard)
         
-        # Дополнительно даем ссылку для отправки в другие чаты (через inline)
         inline_command = f"@{bot_info.username} offer_{offer_id}"
         await message.answer(f"👉 Чтобы отправить этот оффер в другой чат, скопируйте и вставьте:\n\n<code>{inline_command}</code>", parse_mode="HTML")
 
@@ -639,7 +628,6 @@ async def accept_vip_offer(callback: CallbackQuery):
         
     creator_id, nft_name = row
     
-    # Здесь мы показываем инструкцию и ссылку на профиль создателя
     await callback.answer(
         "📖 Инструкция:\n\n1. Перейдите в профиль.\n2. Нажмите «Три точки» - «Отправить подарок».\n3. Отправьте нужный NFT.",
         show_alert=True
@@ -781,7 +769,7 @@ async def main():
     user_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
-        BotCommand(command="offerVIP", description="Создать VIP-оффер"),
+        BotCommand(command="offervip", description="Создать VIP-оффер"),
         BotCommand(command="prices", description="Тарифы и цены"),
         BotCommand(command="profile", description="Мой профиль и статистика"),
     ]
