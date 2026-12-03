@@ -14,7 +14,7 @@ from aiogram.types import (
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand, FSInputFile,
     LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
-    PreCheckoutQuery, WebAppInfo  # <--- ДОБАВЛЕН ИМПОРТ
+    PreCheckoutQuery, WebAppInfo
 )
 
 # --- НАСТРОЙКИ ---
@@ -22,7 +22,9 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@otjai"
-MINI_APP_URL = "https://rockstarplayerok18-blip.github.io/Offers-new/" # <--- ТВОЯ ССЫЛКА
+
+# НОВАЯ ССЫЛКА НА MINI APP
+MINI_APP_URL = "https://otjai.github.io/Telegram-bot/"
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -660,7 +662,7 @@ async def handle_of_command(message: Message, command: CommandObject):
         f"⏱ Предложение действует 24 часа."
     )
     
-    # ТУТ ВЫЗОВ MINI APP
+    # ТУТ ВЫЗОВ MINI APP С ПЕРЕДАЧЕЙ ID ПОКУПАТЕЛЯ
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"), 
          InlineKeyboardButton(
