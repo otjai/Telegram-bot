@@ -17,6 +17,7 @@
             height: 100vh;
             margin: 0;
             text-align: center;
+            padding: 20px;
         }
         .spinner {
             border: 4px solid rgba(255, 255, 255, 0.3);
@@ -31,11 +32,26 @@
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
+        .error {
+            color: #ff6b6b;
+            font-weight: bold;
+            margin-top: 10px;
+        }
+        .code {
+            background-color: rgba(255, 255, 255, 0.1);
+            padding: 10px;
+            border-radius: 8px;
+            font-family: monospace;
+            word-break: break-all;
+            margin-top: 15px;
+            font-size: 14px;
+        }
     </style>
 </head>
 <body>
-    <div class="spinner"></div>
-    <p>Открываем окно отправки подарка...</p>
+    <div class="spinner" id="spinner"></div>
+    <p id="message">Открываем окно отправки подарка...</p>
+    <div id="error-box" style="display: none;"></div>
 
     <script>
         const tg = window.Telegram.WebApp;
@@ -45,18 +61,39 @@
         const urlParams = new URLSearchParams(window.location.search);
         const buyerId = urlParams.get('buyer_id');
 
+        const spinner = document.getElementById('spinner');
+        const message = document.getElementById('message');
+        const errorBox = document.getElementById('error-box');
+
         if (buyerId) {
-            // Вызываем нативное окно отправки подарка
-            // ВАЖНО: Telegram требует цифровой gift_id, но мы пробуем передать ID получателя.
-            // Если Telegram разрешает отправку любого подарка выбранному пользователю, это сработает.
-            tg.sendGift({
-                gift_id: buyerId, // Пытаемся использовать ID получателя как триггер
-                // Если API требует конкретный ID подарка, это не сработает для NFT,
-                // но окно может открыться.
-            });
+            try {
+                // Пытаемся вызвать нативное окно отправки подарка
+                tg.sendGift({
+                    gift_id: buyerId, // Передаем ID
+                });
+                
+                // Если ошибки не было, скрываем спиннер
+                spinner.style.display = 'none';
+                message.innerText = "Окно отправки открыто!";
+            } catch (e) {
+                // Если произошла ошибка - показываем её
+                spinner.style.display = 'none';
+                message.innerText = "Произошла ошибка при вызове окна.";
+                
+                errorBox.style.display = 'block';
+                errorBox.innerHTML = `
+                    <p class="error">Telegram отклонил запрос.</p>
+                    <p>Текст ошибки:</p>
+                    <div class="code">${e.message || JSON.stringify(e)}</div>
+                    <p style="margin-top: 20px; font-size: 14px; color: #aaa;">Это происходит, потому что Telegram не разрешает ботам и Mini Apps открывать окно подарка для пользовательских NFT по ссылке.</p>
+                `;
+            }
         } else {
-            tg.showAlert("Ошибка: не найден ID получателя.");
-            tg.close();
+            // Если ID нет в ссылке
+            spinner.style.display = 'none';
+            message.innerText = "Ошибка: ID получателя не найден.";
+            errorBox.style.display = 'block';
+            errorBox.innerHTML = `<p class="error">В ссылке отсутствует параметр buyer_id.</p>`;
         }
     </script>
 </body>
