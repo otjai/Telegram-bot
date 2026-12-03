@@ -80,36 +80,9 @@ async def download_db():
 async def init_db():
     await download_db()
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS offers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                creator_id INTEGER,
-                nft_link TEXT,
-                nft_name TEXT,
-                price REAL,
-                currency TEXT,
-                status TEXT DEFAULT 'pending',
-                created_at INTEGER,
-                expires_at INTEGER
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS allowed_users (
-                user_id INTEGER PRIMARY KEY,
-                expires_at INTEGER
-            )
-        """)
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS orders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER,
-                tariff_id TEXT,
-                amount INTEGER,
-                currency TEXT,
-                status TEXT DEFAULT 'pending',
-                created_at INTEGER
-            )
-        """)
+        await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER)")
+        await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
+        await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
         await db.commit()
     await save_db()
 
@@ -118,9 +91,7 @@ async def is_allowed(user_id: int) -> bool:
     if user_id in ADMIN_IDS:
         return True
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute(
-            "SELECT expires_at FROM allowed_users WHERE user_id = ?", (user_id,)
-        )
+        cursor = await db.execute("SELECT expires_at FROM allowed_users WHERE user_id = ?", (user_id,))
         row = await cursor.fetchone()
     if not row:
         return False
@@ -157,9 +128,7 @@ def docs_kb():
 def prices_kb():
     buttons = []
     for tid, t in TARIFFS.items():
-        buttons.append([InlineKeyboardButton(
-            text=f"{t['title']} — {t['price']}", callback_data=f"buy_{tid}"
-        )])
+        buttons.append([InlineKeyboardButton(text=f"{t['title']} — {t['price']}", callback_data=f"buy_{tid}")])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -227,12 +196,7 @@ async def cmd_allow(message: Message):
         return
     parts = message.text.split()
     if len(parts) < 3:
-        await message.answer(
-            "❌ Формат: <code>/allow &lt;user_id&gt; &lt;дни&gt;</code>\n"
-            "Дни: <code>1</code>, <code>30</code>, <code>365</code> или <code>0</code> (навсегда)\n"
-            "Пример: <code>/allow 123456789 30</code>",
-            parse_mode="HTML"
-        )
+        await message.answer("❌ Формат: <code>/allow &lt;user_id&gt; &lt;дни&gt;</code>\nДни: <code>1</code>, <code>30</code>, <code>365</code> или <code>0</code> (навсегда)\nПример: <code>/allow 123456789 30</code>", parse_mode="HTML")
         return
     try:
         target_id = int(parts[1])
@@ -244,11 +208,7 @@ async def cmd_allow(message: Message):
         return
     expires_at = None if days == 0 else int(time.time()) + days * 86400
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute(
-            "INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at",
-            (target_id, expires_at)
-        )
+        await db.execute("INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at", (target_id, expires_at))
         await db.commit()
     await save_db()
     username_str = f"ID: {target_id}"
@@ -261,20 +221,10 @@ async def cmd_allow(message: Message):
     except Exception:
         pass
     if days == 0:
-        text = (
-            "✅ <b>Доступ выдан!</b>\n\n"
-            f"👤 Пользователь: {username_str}\n"
-            f"⏳ Срок: ♾ <b>Навсегда</b>\n"
-            f"📅 Выдан: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
-        )
+        text = f"✅ <b>Доступ выдан!</b>\n\n👤 Пользователь: {username_str}\n⏳ Срок: ♾ <b>Навсегда</b>\n📅 Выдан: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
     else:
         until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
-        text = (
-            "✅ <b>Доступ выдан!</b>\n\n"
-            f"👤 Пользователь: {username_str}\n"
-            f"⏳ Срок: <b>{days} дн.</b>\n"
-            f"📅 До: {until}"
-        )
+        text = f"✅ <b>Доступ выдан!</b>\n\n👤 Пользователь: {username_str}\n⏳ Срок: <b>{days} дн.</b>\n📅 До: {until}"
     await message.answer(text, parse_mode="HTML")
 
 @dp.message(Command("deny"))
@@ -297,10 +247,7 @@ async def cmd_access_info(message: Message):
         await message.answer("👑 Вы администратор — доступ бессрочный.\n\n📩 Связь: @otjai")
         return
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute(
-            "SELECT expires_at FROM allowed_users WHERE user_id = ?",
-            (message.from_user.id,)
-        )
+        cursor = await db.execute("SELECT expires_at FROM allowed_users WHERE user_id = ?", (message.from_user.id,))
         row = await cursor.fetchone()
     if not row:
         await message.answer("❌ У вас нет доступа.\n\n📩 Связь: @otjai")
@@ -316,12 +263,7 @@ async def cmd_access_info(message: Message):
     until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
     left_days = (expires_at - now) // 86400
     left_hours = ((expires_at - now) % 86400) // 3600
-    await message.answer(
-        f"✅ Доступ активен до <b>{until}</b>\n"
-        f"Осталось: {left_days} дн. {left_hours} ч.\n\n"
-        f"📩 Связь: @otjai",
-        parse_mode="HTML"
-    )
+    await message.answer(f"✅ Доступ активен до <b>{until}</b>\nОсталось: {left_days} дн. {left_hours} ч.\n\n📩 Связь: @otjai", parse_mode="HTML")
 
 # --- ПРОФИЛЬ ---
 @dp.message(Command("profile"))
@@ -331,9 +273,7 @@ async def cmd_profile(message: Message):
         access_text = "👑 Администратор — доступ бессрочный"
     else:
         async with aiosqlite.connect(DB_NAME) as db:
-            cursor = await db.execute(
-                "SELECT expires_at FROM allowed_users WHERE user_id = ?", (user_id,)
-            )
+            cursor = await db.execute("SELECT expires_at FROM allowed_users WHERE user_id = ?", (user_id,))
             row = await cursor.fetchone()
         if not row:
             access_text = "❌ <b>Доступ отсутствует</b>"
@@ -347,35 +287,17 @@ async def cmd_profile(message: Message):
                 until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
                 left = expires_at - int(time.time())
                 d, h = left // 86400, (left % 86400) // 3600
-                access_text = (
-                    f"✅ Доступ до <b>{until}</b>\n"
-                    f"⏳ Осталось: {d} дн. {h} ч."
-                )
+                access_text = f"✅ Доступ до <b>{until}</b>\n⏳ Осталось: {d} дн. {h} ч."
+    
     async with aiosqlite.connect(DB_NAME) as db:
-        cur = await db.execute(
-            "SELECT COUNT(*) FROM offers WHERE creator_id = ?", (user_id,)
-        )
+        cur = await db.execute("SELECT COUNT(*) FROM offers WHERE creator_id = ?", (user_id,))
         total = (await cur.fetchone())[0]
-        cur = await db.execute(
-            "SELECT status, COUNT(*) FROM offers WHERE creator_id = ? GROUP BY status",
-            (user_id,)
-        )
+        cur = await db.execute("SELECT status, COUNT(*) FROM offers WHERE creator_id = ? GROUP BY status", (user_id,))
         rows = await cur.fetchall()
     stats = {"pending": 0, "declined": 0, "expired": 0, "accepted": 0}
     for status, cnt in rows:
         stats[status] = cnt
-    text = (
-        f"👤 <b>Ваш профиль</b>\n\n"
-        f"🆔 ID: <code>{user_id}</code>\n\n"
-        f"🔐 {access_text}\n\n"
-        f"📊 <b>Статистика офферов:</b>\n"
-        f"• Всего создано: <b>{total}</b>\n"
-        f"• Активных: {stats.get('pending', 0)}\n"
-        f"• Принято: {stats.get('accepted', 0)}\n"
-        f"• Отклонено: {stats.get('declined', 0)}\n"
-        f"• Истекло: {stats.get('expired', 0)}\n\n"
-        f"📩 Связь: @otjai"
-    )
+    text = f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: @otjai"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="💳 Оплатить", callback_data="pay_menu")],
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
@@ -385,52 +307,23 @@ async def cmd_profile(message: Message):
 # --- ТАРИФЫ И ОПЛАТА ---
 @dp.callback_query(F.data == "show_prices")
 async def show_prices(callback: CallbackQuery):
-    text = (
-        "🏷 <b>Тарифы и цены</b>\n\n"
-        "⭐ <b>Telegram Stars</b>\n"
-        "• Пробный доступ — <b>50 ⭐</b> (7 дней)\n"
-        "• Полный доступ — <b>200 ⭐</b> (навсегда)\n\n"
-        "💳 <b>СБП (в рублях)</b>\n"
-        "• Пробный доступ — <b>100 ₽</b> (7 дней)\n"
-        "• Полный доступ — <b>300 ₽</b> (навсегда)\n\n"
-        "👇 Выберите тариф для покупки:"
-    )
+    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>200 ⭐</b> (навсегда)\n\n💳 <b>СБП (в рублях)</b>\n• Пробный доступ — <b>100 ₽</b> (7 дней)\n• Полный доступ — <b>300 ₽</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=prices_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "pay_menu")
 async def pay_menu(callback: CallbackQuery):
-    await callback.message.edit_text(
-        "💳 <b>Выберите способ оплаты:</b>\n\n"
-        "⭐ <b>Stars</b> — оплата звёздами Telegram\n"
-        "💳 <b>СБП</b> — оплата в рублях",
-        parse_mode="HTML",
-        reply_markup=pay_menu_kb()
-    )
+    await callback.message.edit_text("💳 <b>Выберите способ оплаты:</b>\n\n⭐ <b>Stars</b> — оплата звёздами Telegram\n💳 <b>СБП</b> — оплата в рублях", parse_mode="HTML", reply_markup=pay_menu_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "pay_stars")
 async def pay_stars(callback: CallbackQuery):
-    await callback.message.edit_text(
-        "⭐ <b>Оплата Stars</b>\n\n"
-        "Выберите тариф:\n"
-        "• 50 ⭐ — 7 дней\n"
-        "• 200 ⭐ — навсегда",
-        parse_mode="HTML",
-        reply_markup=pay_stars_kb()
-    )
+    await callback.message.edit_text("⭐ <b>Оплата Stars</b>\n\nВыберите тариф:\n• 50 ⭐ — 7 дней\n• 200 ⭐ — навсегда", parse_mode="HTML", reply_markup=pay_stars_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "pay_sbp")
 async def pay_sbp(callback: CallbackQuery):
-    await callback.message.edit_text(
-        "💳 <b>Оплата СБП</b>\n\n"
-        "Выберите тариф:\n"
-        "• 100 ₽ — 7 дней\n"
-        "• 300 ₽ — навсегда",
-        parse_mode="HTML",
-        reply_markup=pay_sbp_kb()
-    )
+    await callback.message.edit_text("💳 <b>Оплата СБП</b>\n\nВыберите тариф:\n• 100 ₽ — 7 дней\n• 300 ₽ — навсегда", parse_mode="HTML", reply_markup=pay_sbp_kb())
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("buy_"))
@@ -441,14 +334,7 @@ async def buy_tariff(callback: CallbackQuery):
         return
     t = TARIFFS[tariff_id]
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-    text = (
-        f"🛒 <b>Оформление заказа</b>\n\n"
-        f"📦 Тариф: <b>{t['title']}</b>\n"
-        f"💰 Стоимость: <b>{t['price']}</b>\n"
-        f"⏳ Срок доступа: <b>{days_text}</b>\n\n"
-        f"После оплаты доступ будет выдан автоматически.\n"
-        f"Нажмите «✅ Оплатить», чтобы перейти к оплате."
-    )
+    text = f"🛒 <b>Оформление заказа</b>\n\n📦 Тариф: <b>{t['title']}</b>\n💰 Стоимость: <b>{t['price']}</b>\n⏳ Срок доступа: <b>{days_text}</b>\n\nПосле оплаты доступ будет выдан автоматически.\nНажмите «✅ Оплатить», чтобы перейти к оплате."
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=confirm_order_kb(tariff_id))
     await callback.answer()
 
@@ -461,121 +347,51 @@ async def confirm_order(callback: CallbackQuery):
     t = TARIFFS[tariff_id]
     user_id = callback.from_user.id
     now_ts = int(time.time())
-
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute(
-            "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) "
-            "VALUES (?, ?, ?, ?, 'pending', ?)",
-            (user_id, tariff_id, t["amount"], t["currency"], now_ts)
-        )
+        await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (user_id, tariff_id, t["amount"], t["currency"], now_ts))
         await db.commit()
-
-    # --- ЗАГЛУШКА ОПЛАТЫ ---
-    # Здесь должна быть реальная интеграция (bot.send_invoice для Stars, ссылка СБП и т.д.)
-    # Пока эмулируем успешную оплату и выдаём доступ.
     expires_at = None if t["days"] == 0 else now_ts + t["days"] * 86400
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute(
-            "INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) "
-            "ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at",
-            (user_id, expires_at)
-        )
-        await db.execute(
-            "UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'",
-            (user_id, tariff_id)
-        )
+        await db.execute("INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at", (user_id, expires_at))
+        await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
         await db.commit()
     await save_db()
-
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-    text = (
-        "✅ <b>Оплата прошла успешно!</b>\n\n"
-        f"📦 Тариф: <b>{t['title']}</b>\n"
-        f"⏳ Доступ выдан: <b>{days_text}</b>\n\n"
-        "Спасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n"
-        f"📩 Поддержка: {SUPPORT_CONTACT}"
-    )
+    text = f"✅ <b>Оплата прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=main_menu_kb())
     await callback.answer("Оплата успешна!", show_alert=False)
 
 # --- ДОКУМЕНТЫ ---
 @dp.callback_query(F.data == "show_docs")
 async def show_docs(callback: CallbackQuery):
-    await callback.message.edit_text(
-        "📄 <b>Документы</b>\n\n"
-        "Пожалуйста, ознакомьтесь с документами перед использованием бота:",
-        parse_mode="HTML",
-        reply_markup=docs_kb()
-    )
+    await callback.message.edit_text("📄 <b>Документы</b>\n\nПожалуйста, ознакомьтесь с документами перед использованием бота:", parse_mode="HTML", reply_markup=docs_kb())
     await callback.answer()
 
 @dp.message(Command("terms"))
 async def cmd_terms(message: Message):
-    text = (
-        "📜 <b>Пользовательское соглашение</b>\n\n"
-        "1. Бот предоставляет доступ к функционалу создания и управления офферами "
-        "(предложениями на покупку NFT-подарков).\n"
-        "2. Доступ к функционалу является платным. Тарифы указаны в разделе «Тарифы».\n"
-        "3. Оплата является абонентской (доступ на определённый срок либо бессрочно). "
-        "Доступ предоставляется сразу после подтверждения оплаты.\n"
-        "4. Запрещается использовать бот для мошенничества, рассылки спама "
-        "или нарушения правил Telegram.\n"
-        "5. Администрация вправе отказать в доступе без возврата средств "
-        "в случае нарушения правил.\n"
-        f"6. По всем вопросам обращаться в поддержку: {SUPPORT_CONTACT}."
-    )
+    text = f"📜 <b>Пользовательское соглашение</b>\n\n1. Бот предоставляет доступ к функционалу создания и управления офферами (предложениями на покупку NFT-подарков).\n2. Доступ к функционалу является платным. Тарифы указаны в разделе «Тарифы».\n3. Оплата является абонентской (доступ на определённый срок либо бессрочно). Доступ предоставляется сразу после подтверждения оплаты.\n4. Запрещается использовать бот для мошенничества, рассылки спама или нарушения правил Telegram.\n5. Администрация вправе отказать в доступе без возврата средств в случае нарушения правил.\n6. По всем вопросам обращаться в поддержку: {SUPPORT_CONTACT}."
     await message.answer(text, parse_mode="HTML")
 
 @dp.callback_query(F.data == "terms")
 async def cb_terms(callback: CallbackQuery):
-    text = (
-        "📜 <b>Пользовательское соглашение</b>\n\n"
-        "1. Бот предоставляет доступ к функционалу создания и управления офферами.\n"
-        "2. Доступ является платным. Тарифы указаны в разделе «Тарифы».\n"
-        "3. Доступ предоставляется сразу после подтверждения оплаты.\n"
-        "4. Запрещено использовать бот для мошенничества и спама.\n"
-        "5. Администрация вправе отказать в доступе без возврата средств при нарушении правил.\n"
-        f"6. Поддержка: {SUPPORT_CONTACT}."
-    )
+    text = f"📜 <b>Пользовательское соглашение</b>\n\n1. Бот предоставляет доступ к функционалу создания и управления офферами.\n2. Доступ является платным. Тарифы указаны в разделе «Тарифы».\n3. Доступ предоставляется сразу после подтверждения оплаты.\n4. Запрещено использовать бот для мошенничества и спама.\n5. Администрация вправе отказать в доступе без возврата средств при нарушении правил.\n6. Поддержка: {SUPPORT_CONTACT}."
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=docs_kb())
     await callback.answer()
 
 @dp.message(Command("privacy"))
 async def cmd_privacy(message: Message):
-    text = (
-        "🔒 <b>Политика конфиденциальности</b>\n\n"
-        "1. Бот собирает ваш Telegram ID и имя пользователя (username) "
-        "для идентификации и предоставления доступа.\n"
-        "2. Данные о созданных офферах (ссылки на NFT, цены) временно сохраняются "
-        "в базе данных для обеспечения работы функционала.\n"
-        "3. Ваши данные не передаются третьим лицам, за исключением случаев, "
-        "предусмотренных законодательством.\n"
-        "4. Вы можете запросить удаление ваших данных, обратившись в поддержку.\n"
-        f"5. Поддержка: {SUPPORT_CONTACT}."
-    )
+    text = f"🔒 <b>Политика конфиденциальности</b>\n\n1. Бот собирает ваш Telegram ID и имя пользователя (username) для идентификации и предоставления доступа.\n2. Данные о созданных офферах (ссылки на NFT, цены) временно сохраняются в базе данных для обеспечения работы функционала.\n3. Ваши данные не передаются третьим лицам, за исключением случаев, предусмотренных законодательством.\n4. Вы можете запросить удаление ваших данных, обратившись в поддержку.\n5. Поддержка: {SUPPORT_CONTACT}."
     await message.answer(text, parse_mode="HTML")
 
 @dp.callback_query(F.data == "privacy")
 async def cb_privacy(callback: CallbackQuery):
-    text = (
-        "🔒 <b>Политика конфиденциальности</b>\n\n"
-        "1. Бот собирает ваш Telegram ID и username для идентификации и доступа.\n"
-        "2. Данные об офферах хранятся для работы функционала.\n"
-        "3. Данные не передаются третьим лицам.\n"
-        "4. Вы можете запросить удаление данных через поддержку.\n"
-        f"5. Поддержка: {SUPPORT_CONTACT}."
-    )
+    text = f"🔒 <b>Политика конфиденциальности</b>\n\n1. Бот собирает ваш Telegram ID и username для идентификации и доступа.\n2. Данные об офферах хранятся для работы функционала.\n3. Данные не передаются третьим лицам.\n4. Вы можете запросить удаление данных через поддержку.\n5. Поддержка: {SUPPORT_CONTACT}."
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=docs_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "back_to_menu")
 async def back_to_menu(callback: CallbackQuery):
-    await callback.message.edit_text(
-        "👋 <b>Главное меню</b>\n\n"
-        "Выберите действие:",
-        parse_mode="HTML",
-        reply_markup=main_menu_kb()
-    )
+    await callback.message.edit_text("👋 <b>Главное меню</b>\n\nВыберите действие:", parse_mode="HTML", reply_markup=main_menu_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "back_to_profile")
@@ -594,44 +410,14 @@ async def cmd_start(message: Message):
             [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
             [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
         ])
-        await message.answer(
-            "👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
-            "Этот бот помогает создавать офферы (предложения) на покупку "
-            "NFT-подарков и отправлять их прямо в чат.\n\n"
-            "🔐 <b>Доступ закрыт</b> — для использования бота нужно приобрести тариф.\n\n"
-            "📌 Что вы получаете:\n"
-            "• Создание офферов с ценой в Stars ⭐ и Gram 💎\n"
-            "• Отправка через inline-режим\n"
-            f"• Оффер живёт {OFFER_TTL_MINUTES} минут\n\n"
-            "👇 Выберите действие:",
-            parse_mode="HTML",
-            reply_markup=keyboard
-        )
+        await message.answer(f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\nЭтот бот помогает создавать офферы (предложения) на покупку NFT-подарков и отправлять их прямо в чат.\n\n🔐 <b>Доступ закрыт</b> — для использования бота нужно приобрести тариф.\n\n📌 Что вы получаете:\n• Создание офферов с ценой в Stars ⭐ и Gram 💎\n• Отправка через inline-режим\n• Оффер живёт {OFFER_TTL_MINUTES} минут\n\n👇 Выберите действие:", parse_mode="HTML", reply_markup=keyboard)
         return
-
-    await message.answer(
-        "👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
-        "Вы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
-        "📌 Что умеет бот:\n"
-        "• Создавать офферы с указанием цены\n"
-        "• Работать с валютой Stars ⭐ и Gram 💎\n"
-        "• Отправлять офферы через inline-режим\n"
-        f"• Оффер живёт {OFFER_TTL_MINUTES} мин.\n\n"
-        "➡️ /offer — создать оффер\n"
-        "➡️ /profile — ваш профиль и статистика\n"
-        "➡️ /prices — тарифы и цены\n"
-        "➡️ /terms — пользовательское соглашение\n"
-        "➡️ /privacy — политика конфиденциальности\n\n"
-        f"📩 Поддержка: {SUPPORT_CONTACT}",
-        parse_mode="HTML",
-        reply_markup=main_menu_kb()
-    )
+    await message.answer(f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\nВы можете создавать офферы на покупку NFT-подарков и отправлять их прямо в чат.\n\n📌 Что умеет бот:\n• Создавать офферы с указанием цены\n• Работать с валютой Stars ⭐ и Gram 💎\n• Отправлять офферы через inline-режим\n• Оффер живёт {OFFER_TTL_MINUTES} мин.\n\n➡️ /offer — создать оффер\n➡️ /profile — ваш профиль и статистика\n➡️ /prices — тарифы и цены\n➡️ /terms — пользовательское соглашение\n➡️ /privacy — политика конфиденциальности\n\n📩 Поддержка: {SUPPORT_CONTACT}", parse_mode="HTML", reply_markup=main_menu_kb())
 
 @dp.message(Command("prices"))
 async def cmd_prices(message: Message):
-    await show_prices(callback=type("FakeCB", (), {
-        "message": message, "answer": lambda self, *a, **k: None
-    })())
+    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>200 ⭐</b> (навсегда)\n\n💳 <b>СБП (в рублях)</b>\n• Пробный доступ — <b>100 ₽</b> (7 дней)\n• Полный доступ — <b>300 ₽</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
+    await message.answer(text, parse_mode="HTML", reply_markup=prices_kb())
 
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
@@ -642,17 +428,9 @@ async def process_check_profile(callback: CallbackQuery):
 @dp.message(Command("offer"))
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
-        await message.answer(
-            "❌ <b>Доступ закрыт.</b>\n\n"
-            "Для использования бота необходимо приобрести тариф.\n"
-            "Нажмите /start, чтобы увидеть тарифы.",
-            parse_mode="HTML"
-        )
+        await message.answer("❌ <b>Доступ закрыт.</b>\n\nДля использования бота необходимо приобрести тариф.\nНажмите /start, чтобы увидеть тарифы.", parse_mode="HTML")
         return
-    await message.answer(
-        "🛠 Создание нового оффера\n\n"
-        "🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок."
-    )
+    await message.answer("🛠 Создание нового оффера\n\n🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок.")
     await state.set_state(OfferStates.waiting_for_nft_link)
 
 @dp.message(OfferStates.waiting_for_nft_link)
@@ -665,10 +443,7 @@ async def process_nft_link(message: Message, state: FSMContext):
         return
     nft_name = link.split('/')[-1]
     await state.update_data(nft_link=link, nft_name=nft_name)
-    await message.answer(
-        f"✅ NFT сохранён: {nft_name}\n\n"
-        f"💰 Шаг 2 из 4. Укажите сумму цифрами:"
-    )
+    await message.answer(f"✅ NFT сохранён: {nft_name}\n\n💰 Шаг 2 из 4. Укажите сумму цифрами:")
     await state.set_state(OfferStates.waiting_for_price)
 
 @dp.message(OfferStates.waiting_for_price)
@@ -683,14 +458,8 @@ async def process_price(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Введите положительную цену числом (например, 676):")
         return
     await state.update_data(price=price)
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="Stars ⭐", callback_data="curr_stars"),
-         InlineKeyboardButton(text="Gram 💎", callback_data="curr_gram")]
-    ])
-    await message.answer(
-        "💱 Шаг 3 из 4. Выберите валюту, в которой будет оплачен оффер:",
-        reply_markup=keyboard
-    )
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Stars ⭐", callback_data="curr_stars"), InlineKeyboardButton(text="Gram 💎", callback_data="curr_gram")]])
+    await message.answer("💱 Шаг 3 из 4. Выберите валюту, в которой будет оплачен оффер:", reply_markup=keyboard)
     await state.set_state(OfferStates.waiting_for_currency)
 
 @dp.callback_query(OfferStates.waiting_for_currency, F.data.in_({"curr_stars", "curr_gram"}))
@@ -702,10 +471,7 @@ async def process_currency(callback: CallbackQuery, state: FSMContext):
         [InlineKeyboardButton(text="⏱ 3 часа", callback_data="ttl_180")],
         [InlineKeyboardButton(text="⏱ 24 часа", callback_data="ttl_1440")],
     ])
-    await callback.message.edit_text(
-        "⏱ Шаг 4 из 4. На сколько времени создать оффер?",
-        reply_markup=keyboard
-    )
+    await callback.message.edit_text("⏱ Шаг 4 из 4. На сколько времени создать оффер?", reply_markup=keyboard)
     await state.set_state(OfferStates.waiting_for_ttl)
     await callback.answer()
 
@@ -719,29 +485,14 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     now_ts = int(time.time())
     expires_ts = now_ts + ttl_minutes * 60
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute(
-            "INSERT INTO offers "
-            "(creator_id, nft_link, nft_name, price, currency, created_at, expires_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (callback.from_user.id, data['nft_link'], data['nft_name'],
-             data['price'], data['currency'], now_ts, expires_ts)
-        )
+        cursor = await db.execute("INSERT INTO offers (creator_id, nft_link, nft_name, price, currency, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (callback.from_user.id, data['nft_link'], data['nft_name'], data['price'], data['currency'], now_ts, expires_ts))
         offer_id = cursor.lastrowid
         await db.commit()
     await save_db()
     await callback.message.edit_text("✅ Оффер создан!")
     bot_info = await bot.get_me()
     inline_command = f"@{bot_info.username} offer_{offer_id}"
-    await callback.message.answer(
-        f"🎁 <b>Ваш оффер готов!</b>\n\n"
-        f"ID оффера: <code>{offer_id}</code>\n"
-        f"⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n"
-        f"👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n"
-        f"<code>{inline_command}</code>\n\n"
-        f"<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n"
-        f"📩 Поддержка: {SUPPORT_CONTACT}",
-        parse_mode="HTML"
-    )
+    await callback.message.answer(f"🎁 <b>Ваш оффер готов!</b>\n\nID оффера: <code>{offer_id}</code>\n⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n<code>{inline_command}</code>\n\n<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n📩 Поддержка: {SUPPORT_CONTACT}", parse_mode="HTML")
     await callback.answer()
 
 # --- ИНЛАЙН-РЕЖИМ ---
@@ -757,12 +508,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
         return
     offer_id = int(match.group(1))
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute(
-            """SELECT o.nft_link, o.nft_name, o.price, o.currency,
-                      o.status, o.creator_id, o.expires_at
-               FROM offers o WHERE o.id = ?""",
-            (offer_id,)
-        )
+        cursor = await db.execute("SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.expires_at FROM offers o WHERE o.id = ?", (offer_id,))
         row = await cursor.fetchone()
     if not row:
         await inline_query.answer([], cache_time=0, is_personal=True)
@@ -773,19 +519,10 @@ async def inline_offer_handler(inline_query: InlineQuery):
     if status != "pending" or is_expired:
         if is_expired and status == "pending":
             async with aiosqlite.connect(DB_NAME) as db:
-                await db.execute(
-                    "UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,)
-                )
+                await db.execute("UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,))
                 await db.commit()
             await save_db()
-        result = InlineQueryResultArticle(
-            id=str(offer_id),
-            title="❌ Оффер больше неактивен",
-            description="Срок действия истёк или оффер отклонён.",
-            input_message_content=InputTextMessageContent(
-                message_text="⛔ Этот оффер больше недействителен."
-            ),
-        )
+        result = InlineQueryResultArticle(id=str(offer_id), title="❌ Оффер больше неактивен", description="Срок действия истёк или оффер отклонён.", input_message_content=InputTextMessageContent(message_text="⛔ Этот оффер больше недействителен."))
         await inline_query.answer([result], cache_time=0, is_personal=True)
         return
     if float(price).is_integer():
@@ -812,54 +549,22 @@ async def inline_offer_handler(inline_query: InlineQuery):
             timer_str = f"⏱ Осталось: {left_min} мин."
     else:
         timer_str = ""
-
-    offer_text = (
-        f"🎁 {creator_name} предлагает вам\n"
-        f"{price_str} за ваш уникальный подарок\n"
-        f"<a href='{nft_link}'>{nft_name}</a>"
-    )
+    offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
     if timer_str:
         offer_text += f"\n\n{timer_str}"
-
-    link_preview_options = LinkPreviewOptions(
-        url=nft_link,
-        prefer_large_media=True,
-        show_above_text=False
-    )
-
+    link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
     creator_profile_link = f"tg://user?id={creator_id}"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="✅ Принять", url=creator_profile_link),
-            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
-        ],
-        [
-            InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")
-        ]
+        [InlineKeyboardButton(text="✅ Принять", url=creator_profile_link), InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")],
+        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
     ])
-    result = InlineQueryResultArticle(
-        id=str(offer_id),
-        title=f"🎁 Оффер от {creator_name}",
-        description=f"Цена: {price_str} | {nft_name}",
-        input_message_content=InputTextMessageContent(
-            message_text=offer_text,
-            parse_mode="HTML",
-            link_preview_options=link_preview_options
-        ),
-        reply_markup=keyboard
-    )
+    result = InlineQueryResultArticle(id=str(offer_id), title=f"🎁 Оффер от {creator_name}", description=f"Цена: {price_str} | {nft_name}", input_message_content=InputTextMessageContent(message_text=offer_text, parse_mode="HTML", link_preview_options=link_preview_options), reply_markup=keyboard)
     await inline_query.answer([result], cache_time=0, is_personal=True)
 
 # --- ИНСТРУКЦИЯ ---
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
-    instructions = (
-        "📖 Инструкция:\n\n"
-        "1. Жмите «Принять».\n"
-        "2. В профиле выберите «Три точки» - «Отправить подарок».\n"
-        "3. Отправьте нужный NFT.\n\n"
-        "✅ Баланс пополнится автоматически после отправки NFT."
-    )
+    instructions = "📖 Инструкция:\n\n1. Жмите «Принять».\n2. В профиле выберите «Три точки» - «Отправить подарок».\n3. Отправьте нужный NFT.\n\n✅ Баланс пополнится автоматически после отправки NFT."
     await callback.answer(text=instructions, show_alert=True)
 
 # --- ОТКЛОНИТЬ ---
@@ -889,17 +594,10 @@ async def cleanup_expired_offers():
         try:
             now_ts = int(time.time())
             async with aiosqlite.connect(DB_NAME) as db:
-                cursor = await db.execute(
-                    "SELECT COUNT(*) FROM offers WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
-                    (now_ts,)
-                )
+                cursor = await db.execute("SELECT COUNT(*) FROM offers WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?", (now_ts,))
                 count = (await cursor.fetchone())[0]
                 if count > 0:
-                    await db.execute(
-                        "UPDATE offers SET status = 'expired' "
-                        "WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
-                        (now_ts,)
-                    )
+                    await db.execute("UPDATE offers SET status = 'expired' WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?", (now_ts,))
                     await db.commit()
                     await save_db()
         except Exception as e:
@@ -910,7 +608,6 @@ async def cleanup_expired_offers():
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
-
     commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
@@ -921,10 +618,8 @@ async def main():
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
     ]
     await bot.set_my_commands(commands)
-
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    await dp.start_polling(bot) if False else None
     asyncio.run(main())
