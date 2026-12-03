@@ -13,7 +13,8 @@ from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, InlineQuery, InlineQueryResultArticle,
     InputTextMessageContent, BotCommand, FSInputFile,
-    LinkPreviewOptions, BotCommandScopeChat
+    LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
+    PreCheckoutQuery
 )
 
 # --- НАСТРОЙКИ ---
@@ -44,7 +45,6 @@ TARIFFS = {
 }
 
 # --- СИНХРОНИЗАЦИЯ БАЗЫ ДАННЫХ ---
-
 async def save_db():
     try:
         if os.path.exists(DB_NAME):
@@ -100,6 +100,14 @@ async def is_allowed(user_id: int) -> bool:
         return True
     return expires_at > int(time.time())
 
+# --- ВЫДАЧА ДОСТУПА ---
+async def grant_access(user_id: int, days: int):
+    expires_at = None if days == 0 else int(time.time()) + days * 86400
+    async with aiosqlite.connect(DB_NAME) as db:
+        await db.execute("INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at", (user_id, expires_at))
+        await db.commit()
+    await save_db()
+
 # --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
@@ -108,7 +116,6 @@ class OfferStates(StatesGroup):
     waiting_for_ttl = State()
 
 # --- КНОПКИ ---
-
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
@@ -184,11 +191,7 @@ async def cmd_allow(message: Message):
     except ValueError:
         await message.answer("❌ Ошибка! user_id и дни должны быть числами.")
         return
-    expires_at = None if days == 0 else int(time.time()) + days * 86400
-    async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at", (target_id, expires_at))
-        await db.commit()
-    await save_db()
+    await grant_access(target_id, days)
     username_str = f"ID: {target_id}"
     try:
         user_chat = await bot.get_chat(target_id)
@@ -201,7 +204,7 @@ async def cmd_allow(message: Message):
     if days == 0:
         text = f"✅ <b>Доступ выдан!</b>\n\n👤 Пользователь: {username_str}\n⏳ Срок: ♾ <b>Навсегда</b>\n📅 Выдан: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
     else:
-        until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
+        until = datetime.fromtimestamp(int(time.time()) + days * 86400).strftime("%d.%m.%Y %H:%M")
         text = f"✅ <b>Доступ выдан!</b>\n\n👤 Пользователь: {username_str}\n⏳ Срок: <b>{days} дн.</b>\n📅 До: {until}"
     await message.answer(text, parse_mode="HTML")
 
@@ -308,20 +311,74 @@ async def confirm_order(callback: CallbackQuery):
         return
     t = TARIFFS[tariff_id]
     user_id = callback.from_user.id
+
+    if t["currency"] == "stars":
+        # Отправляем инвойс на оплату Stars
+        await bot.send_invoice(
+            chat_id=user_id,
+            title=t["title"],
+            description=f"Доступ: {'навсегда' if t['days'] == 0 else str(t['days']) + ' дней'}",
+            payload=tariff_id, # В payload передаем ID тарифа
+            provider_token="", # Для Stars оставляем пустым
+            currency="XTR",    # XTR - код валюты Telegram Stars
+            prices=[LabeledPrice(label=t["title"], amount=t["amount"])],
+            start_parameter="create_invoice"
+        )
+        await callback.answer("Счет отправлен!", show_alert=False)
+    else:
+        # Заглушка для СБП (в реальности здесь должен быть платежный шлюз)
+        now_ts = int(time.time())
+        async with aiosqlite.connect(DB_NAME) as db:
+            await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (user_id, tariff_id, t["amount"], t["currency"], now_ts))
+            await db.commit()
+        await grant_access(user_id, t["days"])
+        async with aiosqlite.connect(DB_NAME) as db:
+            await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
+            await db.commit()
+        await save_db()
+        days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
+        text = f"✅ <b>Оплата (СБП) прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
+        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=main_menu_kb())
+        await callback.answer("Оплата успешна!", show_alert=False)
+
+# --- ОБРАБОТКА ПЛАТЕЖЕЙ TELEGRAM STARS ---
+
+# 1. Обязательный обработчик Pre-checkout (подтверждаем готовность принять платеж)
+@dp.pre_checkout_query()
+async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
+    # Здесь можно добавить проверку (например, не купил ли он уже), но пока просто OK
+    await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
+
+# 2. Обработчик успешной оплаты
+@dp.message(F.successful_payment)
+async def process_successful_payment(message: Message):
+    payment = message.successful_payment
+    user_id = message.from_user.id
+    tariff_id = payment.invoice_payload # Достаем ID тарифа, который передавали в payload
+    
+    if tariff_id not in TARIFFS:
+        logging.error(f"Неизвестный тариф в платеже: {tariff_id}")
+        return
+
+    t = TARIFFS[tariff_id]
     now_ts = int(time.time())
+
+    # Записываем заказ в БД и выдаем доступ
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (user_id, tariff_id, t["amount"], t["currency"], now_ts))
+        await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'paid', ?)", (user_id, tariff_id, t["amount"], "stars", now_ts))
         await db.commit()
-    expires_at = None if t["days"] == 0 else now_ts + t["days"] * 86400
+    
+    await grant_access(user_id, t["days"])
+
+    # Обновляем статус заказа
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at", (user_id, expires_at))
         await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
         await db.commit()
     await save_db()
+
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-    text = f"✅ <b>Оплата прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=main_menu_kb())
-    await callback.answer("Оплата успешна!", show_alert=False)
+    text = f"✅ <b>Оплата Stars прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 # --- ДОКУМЕНТЫ ---
 @dp.callback_query(F.data == "show_docs")
@@ -571,7 +628,6 @@ async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
     
-    # 1. Команды для ВСЕХ пользователей (без terms, privacy и menu)
     user_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
@@ -580,7 +636,6 @@ async def main():
     ]
     await bot.set_my_commands(user_commands)
     
-    # 2. Команды ТОЛЬКО для админов (добавляем /menu)
     admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
     ]
