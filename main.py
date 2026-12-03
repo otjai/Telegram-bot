@@ -112,7 +112,6 @@ class OfferStates(StatesGroup):
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
-        [InlineKeyboardButton(text="💳 Оплатить", callback_data="pay_menu")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
         [InlineKeyboardButton(text="📄 Документы", callback_data="show_docs")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
@@ -131,27 +130,6 @@ def prices_kb():
         buttons.append([InlineKeyboardButton(text=f"{t['title']} — {t['price']}", callback_data=f"buy_{tid}")])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
-
-def pay_menu_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⭐ Stars", callback_data="pay_stars")],
-        [InlineKeyboardButton(text="💳 СБП", callback_data="pay_sbp")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_profile")],
-    ])
-
-def pay_stars_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⭐ 50 Stars — 7 дней", callback_data="buy_stars_trial")],
-        [InlineKeyboardButton(text="⭐ 200 Stars — навсегда", callback_data="buy_stars_forever")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="pay_menu")],
-    ])
-
-def pay_sbp_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💳 100 ₽ — 7 дней", callback_data="buy_sbp_trial")],
-        [InlineKeyboardButton(text="💳 300 ₽ — навсегда", callback_data="buy_sbp_forever")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="pay_menu")],
-    ])
 
 def confirm_order_kb(tariff_id):
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -299,7 +277,6 @@ async def cmd_profile(message: Message):
         stats[status] = cnt
     text = f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: @otjai"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💳 Оплатить", callback_data="pay_menu")],
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
     ])
     await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
@@ -309,21 +286,6 @@ async def cmd_profile(message: Message):
 async def show_prices(callback: CallbackQuery):
     text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>200 ⭐</b> (навсегда)\n\n💳 <b>СБП (в рублях)</b>\n• Пробный доступ — <b>100 ₽</b> (7 дней)\n• Полный доступ — <b>300 ₽</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=prices_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "pay_menu")
-async def pay_menu(callback: CallbackQuery):
-    await callback.message.edit_text("💳 <b>Выберите способ оплаты:</b>\n\n⭐ <b>Stars</b> — оплата звёздами Telegram\n💳 <b>СБП</b> — оплата в рублях", parse_mode="HTML", reply_markup=pay_menu_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "pay_stars")
-async def pay_stars(callback: CallbackQuery):
-    await callback.message.edit_text("⭐ <b>Оплата Stars</b>\n\nВыберите тариф:\n• 50 ⭐ — 7 дней\n• 200 ⭐ — навсегда", parse_mode="HTML", reply_markup=pay_stars_kb())
-    await callback.answer()
-
-@dp.callback_query(F.data == "pay_sbp")
-async def pay_sbp(callback: CallbackQuery):
-    await callback.message.edit_text("💳 <b>Оплата СБП</b>\n\nВыберите тариф:\n• 100 ₽ — 7 дней\n• 300 ₽ — навсегда", parse_mode="HTML", reply_markup=pay_sbp_kb())
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("buy_"))
@@ -622,4 +584,4 @@ async def main():
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main())э
