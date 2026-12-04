@@ -21,7 +21,7 @@ from aiogram.types import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
-SUPPORT_CONTACT = "@otjai"
+SUPPORT_CONTACT = "@sumbg"  # <--- ИЗМЕНЕНО ЗДЕСЬ
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -215,26 +215,26 @@ async def cmd_deny(message: Message):
 @dp.message(Command("access_info"))
 async def cmd_access_info(message: Message):
     if message.from_user.id in ADMIN_IDS:
-        await message.answer("👑 Вы администратор — доступ бессрочный.\n\n📩 Связь: @otjai")
+        await message.answer(f"👑 Вы администратор — доступ бессрочный.\n\n📩 Связь: {SUPPORT_CONTACT}")
         return
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT expires_at FROM allowed_users WHERE user_id = ?", (message.from_user.id,))
         row = await cursor.fetchone()
     if not row:
-        await message.answer("❌ У вас нет доступа.\n\n📩 Связь: @otjai")
+        await message.answer(f"❌ У вас нет доступа.\n\n📩 Связь: {SUPPORT_CONTACT}")
         return
     expires_at = row[0]
     if expires_at is None:
-        await message.answer("✅ У вас доступ <b>навсегда</b>.\n\n📩 Связь: @otjai", parse_mode="HTML")
+        await message.answer(f"✅ У вас доступ <b>навсегда</b>.\n\n📩 Связь: {SUPPORT_CONTACT}", parse_mode="HTML")
         return
     now = int(time.time())
     if expires_at <= now:
-        await message.answer("❌ Ваш доступ истёк.\n\n📩 Связь: @otjai")
+        await message.answer(f"❌ Ваш доступ истёк.\n\n📩 Связь: {SUPPORT_CONTACT}")
         return
     until = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
     left_days = (expires_at - now) // 86400
     left_hours = ((expires_at - now) % 86400) // 3600
-    await message.answer(f"✅ Доступ активен до <b>{until}</b>\nОсталось: {left_days} дн. {left_hours} ч.\n\n📩 Связь: @otjai", parse_mode="HTML")
+    await message.answer(f"✅ Доступ активен до <b>{until}</b>\nОсталось: {left_days} дн. {left_hours} ч.\n\n📩 Связь: {SUPPORT_CONTACT}", parse_mode="HTML")
 
 # --- ПРОФИЛЬ ---
 @dp.message(Command("profile"))
@@ -268,7 +268,7 @@ async def cmd_profile(message: Message):
     stats = {"pending": 0, "declined": 0, "expired": 0, "accepted": 0}
     for status, cnt in rows:
         stats[status] = cnt
-    text = f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: @otjai"
+    text = f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: {SUPPORT_CONTACT}"
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
     ])
