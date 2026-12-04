@@ -39,9 +39,7 @@ OFFER_TTL_MINUTES = 59
 # --- ТАРИФЫ ---
 TARIFFS = {
     "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
-    "stars_forever": {"title": "⭐ Доступ навсегда", "price": "200 Stars", "days": 0, "currency": "stars", "amount": 200},
-    "sbp_trial": {"title": "💳 Пробный доступ (СБП)", "price": "100 ₽", "days": 7, "currency": "sbp", "amount": 100},
-    "sbp_forever": {"title": "💳 Доступ навсегда (СБП)", "price": "300 ₽", "days": 0, "currency": "sbp", "amount": 300},
+    "stars_forever": {"title": "⭐ Доступ навсегда", "price": "100 Stars", "days": 0, "currency": "stars", "amount": 100},
 }
 
 # --- СИНХРОНИЗАЦИЯ БАЗЫ ДАННЫХ ---
@@ -120,15 +118,7 @@ def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
-        [InlineKeyboardButton(text="📄 Документы", callback_data="show_docs")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
-    ])
-
-def docs_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📜 Пользовательское соглашение", callback_data="terms")],
-        [InlineKeyboardButton(text="🔒 Политика конфиденциальности", callback_data="privacy")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")],
     ])
 
 def prices_kb():
@@ -287,7 +277,7 @@ async def cmd_profile(message: Message):
 # --- ТАРИФЫ И ОПЛАТА ---
 @dp.callback_query(F.data == "show_prices")
 async def show_prices(callback: CallbackQuery):
-    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>200 ⭐</b> (навсегда)\n\n💳 <b>СБП (в рублях)</b>\n• Пробный доступ — <b>100 ₽</b> (7 дней)\n• Полный доступ — <b>300 ₽</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
+    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>100 ⭐</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=prices_kb())
     await callback.answer()
 
@@ -313,7 +303,6 @@ async def confirm_order(callback: CallbackQuery):
     user_id = callback.from_user.id
 
     if t["currency"] == "stars":
-        # Отправляем инвойс на оплату Stars
         await bot.send_invoice(
             chat_id=user_id,
             title=t["title"],
@@ -326,20 +315,7 @@ async def confirm_order(callback: CallbackQuery):
         )
         await callback.answer("Счет отправлен!", show_alert=False)
     else:
-        # Заглушка для СБП
-        now_ts = int(time.time())
-        async with aiosqlite.connect(DB_NAME) as db:
-            await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)", (user_id, tariff_id, t["amount"], t["currency"], now_ts))
-            await db.commit()
-        await grant_access(user_id, t["days"])
-        async with aiosqlite.connect(DB_NAME) as db:
-            await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
-            await db.commit()
-        await save_db()
-        days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-        text = f"✅ <b>Оплата (СБП) прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
-        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=main_menu_kb())
-        await callback.answer("Оплата успешна!", show_alert=False)
+        await callback.answer("❌ Неизвестная валюта", show_alert=True)
 
 # --- ОБРАБОТКА ПЛАТЕЖЕЙ TELEGRAM STARS ---
 @dp.pre_checkout_query()
@@ -374,34 +350,6 @@ async def process_successful_payment(message: Message):
     text = f"✅ <b>Оплата Stars прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
-# --- ДОКУМЕНТЫ ---
-@dp.callback_query(F.data == "show_docs")
-async def show_docs(callback: CallbackQuery):
-    await callback.message.edit_text("📄 <b>Документы</b>\n\nПожалуйста, ознакомьтесь с документами перед использованием бота:", parse_mode="HTML", reply_markup=docs_kb())
-    await callback.answer()
-
-@dp.message(Command("terms"))
-async def cmd_terms(message: Message):
-    text = f"📜 <b>Пользовательское соглашение</b>\n\n1. Бот предоставляет доступ к функционалу создания и управления офферами (предложениями на покупку NFT-подарков).\n2. Доступ к функционалу является платным. Тарифы указаны в разделе «Тарифы».\n3. Оплата является абонентской (доступ на определённый срок либо бессрочно). Доступ предоставляется сразу после подтверждения оплаты.\n4. Запрещается использовать бот для мошенничества, рассылки спама или нарушения правил Telegram.\n5. Администрация вправе отказать в доступе без возврата средств в случае нарушения правил.\n6. По всем вопросам обращаться в поддержку: {SUPPORT_CONTACT}."
-    await message.answer(text, parse_mode="HTML")
-
-@dp.callback_query(F.data == "terms")
-async def cb_terms(callback: CallbackQuery):
-    text = f"📜 <b>Пользовательское соглашение</b>\n\n1. Бот предоставляет доступ к функционалу создания и управления офферами.\n2. Доступ является платным. Тарифы указаны в разделе «Тарифы».\n3. Доступ предоставляется сразу после подтверждения оплаты.\n4. Запрещено использовать бот для мошенничества и спама.\n5. Администрация вправе отказать в доступе без возврата средств при нарушении правил.\n6. Поддержка: {SUPPORT_CONTACT}."
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=docs_kb())
-    await callback.answer()
-
-@dp.message(Command("privacy"))
-async def cmd_privacy(message: Message):
-    text = f"🔒 <b>Политика конфиденциальности</b>\n\n1. Бот собирает ваш Telegram ID и имя пользователя (username) для идентификации и предоставления доступа.\n2. Данные о созданных офферах (ссылки на NFT, цены) временно сохраняются в базе данных для обеспечения работы функционала.\n3. Ваши данные не передаются третьим лицам, за исключением случаев, предусмотренных законодательством.\n4. Вы можете запросить удаление ваших данных, обратившись в поддержку.\n5. Поддержка: {SUPPORT_CONTACT}."
-    await message.answer(text, parse_mode="HTML")
-
-@dp.callback_query(F.data == "privacy")
-async def cb_privacy(callback: CallbackQuery):
-    text = f"🔒 <b>Политика конфиденциальности</b>\n\n1. Бот собирает ваш Telegram ID и username для идентификации и доступа.\n2. Данные об офферах хранятся для работы функционала.\n3. Данные не передаются третьим лицам.\n4. Вы можете запросить удаление данных через поддержку.\n5. Поддержка: {SUPPORT_CONTACT}."
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=docs_kb())
-    await callback.answer()
-
 @dp.callback_query(F.data == "back_to_menu")
 async def back_to_menu(callback: CallbackQuery):
     await callback.message.edit_text("👋 <b>Главное меню</b>\n\nВыберите действие:", parse_mode="HTML", reply_markup=main_menu_kb())
@@ -419,7 +367,6 @@ async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
-            [InlineKeyboardButton(text="📄 Документы", callback_data="show_docs")],
             [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
             [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
         ])
@@ -435,9 +382,7 @@ async def cmd_start(message: Message):
             f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
             f"➡️ /offer — создать оффер\n"
             f"➡️ /profile — ваш профиль и статистика\n"
-            f"➡️ /prices — тарифы и цены\n"
-            f"➡️ /terms — пользовательское соглашение\n"
-            f"➡️ /privacy — политика конфиденциальности\n\n"
+            f"➡️ /prices — тарифы и цены\n\n"
             f"📩 Поддержка: {SUPPORT_CONTACT}"
         )
         await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
@@ -453,16 +398,14 @@ async def cmd_start(message: Message):
         f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
         f"➡️ /offer — создать оффер\n"
         f"➡️ /profile — ваш профиль и статистика\n"
-        f"➡️ /prices — тарифы и цены\n"
-        f"➡️ /terms — пользовательское соглашение\n"
-        f"➡️ /privacy — политика конфиденциальности\n\n"
+        f"➡️ /prices — тарифы и цены\n\n"
         f"📩 Поддержка: {SUPPORT_CONTACT}"
     )
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 @dp.message(Command("prices"))
 async def cmd_prices(message: Message):
-    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>200 ⭐</b> (навсегда)\n\n💳 <b>СБП (в рублях)</b>\n• Пробный доступ — <b>100 ₽</b> (7 дней)\n• Полный доступ — <b>300 ₽</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
+    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>100 ⭐</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
     await message.answer(text, parse_mode="HTML", reply_markup=prices_kb())
 
 @dp.callback_query(F.data == "check_profile")
@@ -628,7 +571,6 @@ async def instruction_offer(callback: CallbackQuery):
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_")[1]
     
-    # Проверяем, что оффер существует и ещё активен
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT status FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
@@ -644,7 +586,6 @@ async def decline_offer(callback: CallbackQuery):
     
     await callback.answer("Вы отклонили оффер.")
     
-    # Редактируем сообщение: убираем кнопки и меняем текст
     try:
         await callback.message.edit_text(
             text="❌ <b>Оффер отклонён</b>\n\nЭтот оффер больше недействителен.",
@@ -653,8 +594,6 @@ async def decline_offer(callback: CallbackQuery):
         )
     except Exception as edit_err:
         logging.warning(f"Не удалось отредактировать сообщение: {edit_err}")
-        # Если редактирование не удалось (например, сообщение слишком старое),
-        # хотя бы убираем клавиатуру
         try:
             await callback.message.edit_reply_markup(reply_markup=None)
         except Exception:
