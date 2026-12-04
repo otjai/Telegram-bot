@@ -626,23 +626,39 @@ async def instruction_offer(callback: CallbackQuery):
 # --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
+    offer_id = callback.data.split("_")[1]
+    
+    # Проверяем, что оффер существует и ещё активен
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute("SELECT status FROM offers WHERE id = ?", (offer_id,))
+        row = await cursor.fetchone()
+        if not row:
+            await callback.answer("❌ Оффер не найден.", show_alert=True)
+            return
+        if row[0] != "pending":
+            await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
+            return
+        await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
+        await db.commit()
+    await save_db()
+    
     await callback.answer("Вы отклонили оффер.")
+    
+    # Редактируем сообщение: убираем кнопки и меняем текст
     try:
-        offer_id = callback.data.split("_")[1]
-        async with aiosqlite.connect(DB_NAME) as db:
-            await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
-            await db.commit()
-        await save_db()
+        await callback.message.edit_text(
+            text="❌ <b>Оффер отклонён</b>\n\nЭтот оффер больше недействителен.",
+            parse_mode="HTML",
+            reply_markup=None
+        )
+    except Exception as edit_err:
+        logging.warning(f"Не удалось отредактировать сообщение: {edit_err}")
+        # Если редактирование не удалось (например, сообщение слишком старое),
+        # хотя бы убираем клавиатуру
         try:
-            await callback.message.delete()
-        except Exception as delete_err:
-            logging.warning(f"Не удалось удалить сообщение: {delete_err}")
-            try:
-                await callback.message.edit_reply_markup(reply_markup=None)
-            except Exception:
-                pass
-    except Exception as e:
-        logging.error(f"Ошибка в decline_offer: {e}")
+            await callback.message.edit_reply_markup(reply_markup=None)
+        except Exception:
+            pass
 
 # --- ФОНОВАЯ ЗАДАЧА ---
 async def cleanup_expired_offers():
