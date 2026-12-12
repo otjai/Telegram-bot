@@ -116,6 +116,7 @@ class OfferStates(StatesGroup):
 # --- КНОПКИ ---
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
@@ -274,6 +275,7 @@ async def cmd_profile(message: Message):
     text = await _build_profile_text(message.from_user.id)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
     ])
     await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
@@ -350,7 +352,7 @@ async def process_successful_payment(message: Message):
     await save_db()
 
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-    text = f"✅ <b>Оплата Stars прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
+    text = f"✅ <b>Оплата Stars прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer или через кнопку меню.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 @dp.callback_query(F.data == "back_to_menu")
@@ -364,6 +366,7 @@ async def back_to_profile(callback: CallbackQuery):
     text = await _build_profile_text(callback.from_user.id)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
     ])
     await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
     await callback.answer()
@@ -387,9 +390,6 @@ async def cmd_start(message: Message):
             f"• Работать с валютой Stars ⭐ и Gram 💎\n"
             f"• Отправлять офферы через inline-режим\n"
             f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
-            f"➡️ /offer — создать оффер\n"
-            f"➡️ /profile — ваш профиль и статистика\n"
-            f"➡️ /prices — тарифы и цены\n\n"
             f"📩 Поддержка: {SUPPORT_CONTACT}"
         )
         await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
@@ -403,9 +403,6 @@ async def cmd_start(message: Message):
         f"• Работать с валютой Stars ⭐ и Gram 💎\n"
         f"• Отправлять офферы через inline-режим\n"
         f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
-        f"➡️ /offer — создать оффер\n"
-        f"➡️ /profile — ваш профиль и статистика\n"
-        f"➡️ /prices — тарифы и цены\n\n"
         f"📩 Поддержка: {SUPPORT_CONTACT}"
     )
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
@@ -421,6 +418,7 @@ async def process_check_profile(callback: CallbackQuery):
     text = await _build_profile_text(callback.from_user.id)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
     ])
     await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
@@ -432,6 +430,17 @@ async def cmd_create(message: Message, state: FSMContext):
         return
     await message.answer("🛠 Создание нового оффера\n\n🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок.")
     await state.set_state(OfferStates.waiting_for_nft_link)
+
+# Обработчик кнопки "Создать оффер" (запускает ту же логику, что и /offer)
+@dp.callback_query(F.data == "create_offer")
+async def callback_create_offer(callback: CallbackQuery, state: FSMContext):
+    if not await is_allowed(callback.from_user.id):
+        await callback.answer("❌ Доступ закрыт. Приобретите тариф.", show_alert=True)
+        return
+    
+    await callback.message.answer("🛠 Создание нового оффера\n\n🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок.")
+    await state.set_state(OfferStates.waiting_for_nft_link)
+    await callback.answer()
 
 @dp.message(OfferStates.waiting_for_nft_link)
 async def process_nft_link(message: Message, state: FSMContext):
