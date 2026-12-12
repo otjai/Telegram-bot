@@ -21,7 +21,7 @@ from aiogram.types import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
-SUPPORT_CONTACT = "@sumbg"  # <--- ИЗМЕНЕНО ЗДЕСЬ
+SUPPORT_CONTACT = "@assgb"  # <--- ИЗМЕНЕНО ЗДЕСЬ
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -237,9 +237,8 @@ async def cmd_access_info(message: Message):
     await message.answer(f"✅ Доступ активен до <b>{until}</b>\nОсталось: {left_days} дн. {left_hours} ч.\n\n📩 Связь: {SUPPORT_CONTACT}", parse_mode="HTML")
 
 # --- ПРОФИЛЬ ---
-@dp.message(Command("profile"))
-async def cmd_profile(message: Message):
-    user_id = message.from_user.id
+async def _build_profile_text(user_id: int) -> str:
+    """Вспомогательная функция для генерации текста профиля по ID пользователя"""
     if user_id in ADMIN_IDS:
         access_text = "👑 Администратор — доступ бессрочный"
     else:
@@ -268,7 +267,11 @@ async def cmd_profile(message: Message):
     stats = {"pending": 0, "declined": 0, "expired": 0, "accepted": 0}
     for status, cnt in rows:
         stats[status] = cnt
-    text = f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: {SUPPORT_CONTACT}"
+    return f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: {SUPPORT_CONTACT}"
+
+@dp.message(Command("profile"))
+async def cmd_profile(message: Message):
+    text = await _build_profile_text(message.from_user.id)
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
     ])
@@ -358,7 +361,11 @@ async def back_to_menu(callback: CallbackQuery):
 @dp.callback_query(F.data == "back_to_profile")
 async def back_to_profile(callback: CallbackQuery):
     await callback.message.delete()
-    await cmd_profile(callback.message)
+    text = await _build_profile_text(callback.from_user.id)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+    ])
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
     await callback.answer()
 
 # --- СТАРТ ---
@@ -411,7 +418,11 @@ async def cmd_prices(message: Message):
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
     await callback.answer("Переход в профиль...", show_alert=False)
-    await cmd_profile(callback.message)
+    text = await _build_profile_text(callback.from_user.id)
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+    ])
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
 # --- СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("offer"))
