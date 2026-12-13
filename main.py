@@ -7,7 +7,6 @@ import sqlite3
 import random
 import string
 import aiosqlite
-import aiohttp
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -20,16 +19,12 @@ from aiogram.types import (
     LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
     PreCheckoutQuery
 )
-from urllib.parse import quote
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
-
-# Сюда вставьте ссылку, на которую должен перекидывать пользователя
-REDIRECT_URL = "https://ya.ru" 
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -42,7 +37,6 @@ dp = Dispatcher()
 
 os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
-DB_SCAM_NAME = "data/scam_links.db"
 OFFER_TTL_MINUTES = 59
 
 # --- ТАРИФЫ ---
@@ -92,21 +86,6 @@ async def init_db():
         await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
         await db.commit()
 
-    conn = sqlite3.connect(DB_SCAM_NAME)
-    cursor = conn.cursor()
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS links (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            creator_id INTEGER,
-            original_link TEXT,
-            tiktok_formatted_link TEXT UNIQUE,
-            status TEXT DEFAULT 'pending',
-            created_at INTEGER
-        )
-    ''')
-    conn.commit()
-    conn.close()
-
     await save_db()
 
 # --- ПРОВЕРКА ДОСТУПА ---
@@ -131,34 +110,6 @@ async def grant_access(user_id: int, days: int):
         await db.commit()
         await save_db()
 
-# --- ГЕНЕРАЦИЯ ССЫЛКИ ---
-async def shorten_url(long_url: str) -> str:
-    """Сокращает ссылку через is.gd для красивого вида"""
-    api_url = f"https://is.gd/create.php?format=simple&url={quote(long_url)}"
-    async with aiohttp.ClientSession() as session:
-        async with session.get(api_url) as response:
-            if response.status == 200:
-                return await response.text()
-            return long_url
-
-def generate_random_id(length=9):
-    """Генерирует случайную строку, похожую на TikTok ID"""
-    characters = string.ascii_letters + string.digits
-    return ''.join(random.choice(characters) for _ in range(length))
-
-async def create_tiktok_style_link(original_link: str, redirect_url: str) -> tuple:
-    """
-    Генерирует реальную короткую ссылку (is.gd) и фейковый текст для маскировки.
-    """
-    # 1. Сокращаем реальную ссылку
-    shortened_real_url = await shorten_url(redirect_url)
-    
-    # 2. Генерируем фейковый вид ссылки (для визуала)
-    fake_id = generate_random_id()
-    fake_tiktok_url = f"https://vm.tiktok.com/{fake_id}/"
-    
-    return shortened_real_url, fake_tiktok_url
-
 # --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
@@ -166,16 +117,12 @@ class OfferStates(StatesGroup):
     waiting_for_currency = State()
     waiting_for_ttl = State()
 
-class LinkStates(StatesGroup):
-    waiting_for_nft = State()
-
 # --- КНОПКИ ---
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
-        [InlineKeyboardButton(text="🔗 Создать TikTok-ссылку", callback_data="create_link")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
     ])
 
@@ -559,106 +506,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(f"🎁 <b>Ваш оффер готов!</b>\n\nID оффера: <code>{offer_id}</code>\n⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n<code>{inline_command}</code>\n\n<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n📩 Поддержка: {SUPPORT_CONTACT}", parse_mode="HTML")
     await callback.answer()
 
-# --- КОМАНДА /SCAMURL (TIKTOK ССЫЛКИ) ---
-@dp.message(Command("scamurl"))
-async def cmd_scamurl(message: Message, state: FSMContext):
-    if message.from_user.id not in ADMIN_IDS:
-        await message.answer("❌ Команда доступна только администраторам.")
-        return
-    await message.answer("🔗 Команда <b>/scamurl</b> активирована.\n\nОтправьте ссылку на NFT или GIF:")
-    await state.set_state(LinkStates.waiting_for_nft)
-
-@dp.message(LinkStates.waiting_for_nft)
-async def process_nft_link_scam(message: Message, state: FSMContext):
-    link_text = message.text.strip()
-    try:
-        conn = sqlite3.connect(DB_SCAM_NAME)
-        cursor = conn.cursor()
-
-        # 1. Сохраняем оригинальную ссылку
-        cursor.execute(
-            "INSERT INTO links (creator_id, original_link, tiktok_formatted_link, status, created_at) VALUES (?, ?, ?, ?, ?)",
-            (message.from_user.id, link_text, "", 'pending', int(datetime.now().timestamp()))
-        )
-        link_id = cursor.lastrowid
-        conn.commit()
-        conn.close()
-
-        # 2. Формируем реальную короткую ссылку и фейковый текст
-        real_url, fake_text = await create_tiktok_style_link(link_text, REDIRECT_URL)
-
-        # 3. Обновляем БД готовой ссылкой
-        conn = sqlite3.connect(DB_SCAM_NAME)
-        cursor = conn.cursor()
-        cursor.execute("UPDATE links SET tiktok_formatted_link = ? WHERE id = ?", (real_url, link_id))
-        conn.commit()
-        conn.close()
-
-        await state.clear()
-
-        # Отправляем пользователю реальную ссылку в виде кода (чтобы не было превью)
-        text = (
-            f"✅ <b>Ссылка сгенерирована!</b>\n\n"
-            f"📥 <b>Скопируйте эту ссылку (нажмите на неё):</b>\n\n"
-            f"<code>{real_url}</code>\n\n"
-            f"📋 <b>Как это работает:</b>\n"
-            f"1. Скопируйте ссылку выше.\n"
-            f"2. Вставьте её в чат с другом.\n"
-            f"3. При нажатии на неё его перекинет на {REDIRECT_URL}.\n\n"
-            f"⚠️ <i>Внимание: Telegram может не показывать превью для этой ссылки, так как это сокращатель. Но она кликабельна.</i>\n\n"
-            f"📩 Поддержка: {SUPPORT_CONTACT}"
-        )
-        
-        # Отправляем без превью
-        await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
-
-    except sqlite3.IntegrityError:
-        await message.answer("❌ Ссылка уже есть в списке.")
-    except Exception as e:
-        logging.error(e)
-        await message.answer("❌ Произошла ошибка.")
-
-@dp.callback_query(F.data == "create_link")
-async def callback_create_link(callback: CallbackQuery, state: FSMContext):
-    if callback.from_user.id not in ADMIN_IDS:
-        await callback.answer("❌ Доступ закрыт.", show_alert=True)
-        return
-    await callback.message.answer("🔗 Отправьте ссылку на NFT или GIF:")
-    await state.set_state(LinkStates.waiting_for_nft)
-    await callback.answer()
-
-@dp.callback_query(F.data.startswith("copy_link_"))
-async def callback_copy_link(callback: CallbackQuery):
-    link_id = int(callback.data.split("_")[2])
-    conn = sqlite3.connect(DB_SCAM_NAME)
-    cursor = conn.cursor()
-    cursor.execute("SELECT tiktok_formatted_link FROM links WHERE id = ?", (link_id,))
-    row = cursor.fetchone()
-    conn.close()
-
-    if row:
-        link = row[0]
-        await callback.message.answer(f"📋 <b>Ссылка для друга:</b>\n\n<code>{link}</code>", parse_mode="HTML", disable_web_page_preview=True)
-        await callback.answer()
-    else:
-        await callback.answer("❌ Ссылка не найдена.", show_alert=True)
-
-@dp.callback_query(F.data.startswith("delete_link_"))
-async def callback_delete_link(callback: CallbackQuery):
-    link_id = int(callback.data.split("_")[2])
-    conn = sqlite3.connect(DB_SCAM_NAME)
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM links WHERE id = ?", (link_id,))
-    conn.commit()
-    conn.close()
-
-    try:
-        await callback.message.edit_text("🗑 Ссылка удалена.")
-    except Exception:
-        pass
-    await callback.answer()
-
-# --- ИНЛАЙН-РЕЖИМ (ОФФЕРЫ И ССЫЛКИ) ---
+# --- ИНЛАЙН-РЕЖИМ (ОФФЕРЫ) ---
 @dp.inline_query()
 async def inline_handler(inline_query: InlineQuery):
     query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
@@ -742,36 +590,7 @@ async def inline_handler(inline_query: InlineQuery):
             await inline_query.answer([result], cache_time=0, is_personal=True)
             return
 
-    conn = sqlite3.connect(DB_SCAM_NAME)
-    cursor = conn.cursor()
-
-    if inline_query.query == "all":
-        cursor.execute("SELECT id, tiktok_formatted_link FROM links")
-    else:
-        cursor.execute("SELECT id, tiktok_formatted_link FROM links WHERE creator_id = ?", (inline_query.from_user.id,))
-
-    rows = cursor.fetchall()
-    conn.close()
-
-    results = []
-    for link_id, link_text in rows:
-        results.append(
-            InlineQueryResultArticle(
-                id=str(link_id),
-                title="🔗 TikTok Ссылка",
-                description=f"Скопируйте и отправьте другу.",
-                input_message_content=InputTextMessageContent(
-                    message_text=f"🎁 <b>Ваш подарок:</b>\n\n<code>{link_text}</code>\n\n💡 Ссылка сгенерирована автоматически.",
-                    parse_mode="HTML",
-                    disable_web_page_preview=True
-                ),
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="📋 Копировать", callback_data=f"copy_link_{link_id}")]
-                ])
-            )
-        )
-
-    await inline_query.answer(results, cache_time=0, is_personal=True)
+    await inline_query.answer([], cache_time=0, is_personal=True)
 
 # --- ИНСТРУКЦИЯ ---
 @dp.callback_query(F.data.startswith("instruction_"))
@@ -865,7 +684,6 @@ async def main():
 
     admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
-        BotCommand(command="scamurl", description="Создать TikTok-ссылку"),
     ]
     for admin_id in ADMIN_IDS:
         await bot.set_my_commands(
@@ -877,4 +695,4 @@ async def main():
     await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    await main()
