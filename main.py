@@ -4,7 +4,10 @@ import os
 import re
 import time
 import sqlite3
+import random
+import string
 import aiosqlite
+import aiohttp
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -25,8 +28,8 @@ ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
 
-# Ссылка, на которую будет перекидывать при нажатии (замените на нужную)
-REDIRECT_URL = "https://ya.ru"
+# Сюда вставьте ссылку, на которую должен перекидывать пользователя
+REDIRECT_URL = "https://ya.ru" 
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -128,22 +131,40 @@ async def grant_access(user_id: int, days: int):
         await db.commit()
         await save_db()
 
-# --- ВСПОМОГАТЕЛЬНАЯ ФУНКЦИЯ: ФОРМАТИРОВАНИЕ ПОД TIKTOK ---
-def create_tiktok_style_link(original_link: str, redirect_url: str) -> str:
+# --- ГЕНЕРАЦИЯ ССЫЛКИ ---
+async def shorten_url(long_url: str) -> str:
+    """Сокращает ссылку через is.gd для красивого вида"""
+    api_url = f"https://is.gd/create.php?format=simple&url={quote(long_url)}"
+    async with aiohttp.ClientSession() as session:
+        async with session.get(api_url) as response:
+            if response.status == 200:
+                return await response.text()
+            return long_url
+
+def generate_random_id(length=9):
+    """Генерирует случайную строку, похожую на TikTok ID"""
+    characters = string.ascii_letters + string.digits
+    return ''.join(random.choice(characters) for _ in range(length))
+
+async def create_tiktok_style_link(original_link: str, redirect_url: str) -> tuple:
     """
-    Генерирует ссылку-приманку.
-    Внутри зашит редирект на нужную страницу, а внешне выглядит как переход в профиль/локацию.
+    Генерирует HTML-ссылку, которая выглядит как TikTok, но ведет на redirect_url.
+    Возвращает кортеж (HTML_ссылка_для_бота, чистый_текст_для_друга)
     """
-    trigger_text = "📍 <b>Геолокация</b>"
-    encoded_text = quote(trigger_text)
+    # 1. Сокращаем реальную ссылку
+    shortened_real_url = await shorten_url(redirect_url)
     
-    # Кодируем нашу целевую ссылку для редиректа
-    encoded_redirect = quote(redirect_url)
+    # 2. Генерируем фейковый вид ссылки
+    fake_id = generate_random_id()
+    fake_tiktok_url = f"https://vm.tiktok.com/{fake_id}/"
     
-    # Формируем ссылку, которая сначала откроет оригинальную NFT, а затем пользователь попадет на redirect_url
-    # Используем формат, который заставит Telegram/браузер перекинуть на нужный сайт
-    final_link = f"https://t.me/share/url?url={encoded_redirect}&text={encoded_text}"
-    return final_link
+    # 3. Формируем HTML-ссылку
+    # Внутри бота мы будем показывать html-маску, а другу нужно отправить чистый текст, 
+    # чтобы Telegram сам сделал его кликабельным (но с нашим href)
+    # Для этого используем тот же подход с <a href="">, но обернутый в HTML
+    html_masked_link = f'<a href="{shortened_real_url}">{fake_tiktok_url}</a>'
+    
+    return html_masked_link, fake_tiktok_url, shortened_real_url
 
 # --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
@@ -176,13 +197,6 @@ def confirm_order_kb(tariff_id):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Оплатить", callback_data=f"confirm_{tariff_id}")],
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
-    ])
-
-def link_management_kb(link_id: int):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📋 Копировать ссылку", callback_data=f"copy_link_{link_id}")],
-        [InlineKeyboardButton(text="➖ Удалить", callback_data=f"delete_link_{link_id}")],
-        [InlineKeyboardButton(text="⬅️ Меню", callback_data="back_to_menu")],
     ])
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
@@ -577,13 +591,13 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
         conn.commit()
         conn.close()
 
-        # 2. Формируем ссылку с редиректом
-        tiktok_link = create_tiktok_style_link(link_text, REDIRECT_URL)
+        # 2. Формируем замаскированную ссылку
+        html_link, fake_text, real_url = await create_tiktok_style_link(link_text, REDIRECT_URL)
 
-        # 3. Обновляем БД готовой ссылкой
+        # 3. Обновляем БД готовой ссылкой (сохраняем чистый вид для дальнейшего использования)
         conn = sqlite3.connect(DB_SCAM_NAME)
         cursor = conn.cursor()
-        cursor.execute("UPDATE links SET tiktok_formatted_link = ? WHERE id = ?", (tiktok_link, link_id))
+        cursor.execute("UPDATE links SET tiktok_formatted_link = ? WHERE id = ?", (html_link, link_id))
         conn.commit()
         conn.close()
 
@@ -592,15 +606,15 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
         text = (
             f"✅ <b>Ссылка сгенерирована!</b>\n\n"
             f"📥 <b>Ссылка для отправки другу (готовая):</b>\n\n"
-            f"{tiktok_link}\n\n"
+            f"{html_link}\n\n"
             f"📋 <b>Как это работает:</b>\n"
             f"1. Скопируй ссылку выше.\n"
             f"2. Отправь другу.\n"
-            f"3. Он нажимает -> <b>Геолокация</b> -> <b>Отправляет подарок</b> тебе.\n"
-            f"4. Если жертва нажмёт «Геолокация», её перекинет на {REDIRECT_URL}.\n\n"
+            f"3. В сообщении он увидит <b>{fake_text}</b>, но при нажатии его перекинет на {REDIRECT_URL}.\n\n"
+            f"⚠️ <i>Внимание: если нажать на ссылку правой кнопкой мыши (или зажать), можно увидеть реальный адрес.</i>\n\n"
             f"📩 Поддержка: {SUPPORT_CONTACT}"
         )
-        await message.answer(text, parse_mode="HTML", disable_web_page_preview=False)
+        await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
     except sqlite3.IntegrityError:
         await message.answer("❌ Ссылка уже есть в списке.")
