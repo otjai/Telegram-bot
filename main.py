@@ -558,17 +558,24 @@ async def inline_offer_handler(inline_query: InlineQuery):
                 timer_str = f"⏱ Осталось: {left_min} мин."
         else:
             timer_str = ""
-        offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
-        if timer_str:
-            offer_text += f"\n\n{timer_str}"
-        link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
 
-        # Кнопка Принять: использует URL для открытия профиля (где можно отправить подарок)
+        # Генерация текста с картинкой
+        # height="400" задает размер картинки, parse_mode="HTML" позволяет использовать теги
+        nft_image = f'<a href="{nft_link}"><img src="{nft_link}" height="400" alt="{nft_name}"></a><br>'
+
+        offer_text = (
+            f"{nft_image}"
+            f"<b>🎁 {creator_name} предлагает вам</b>\n"
+            f"<blockquote>"
+            f"💰 {price_str} за ваш уникальный подарок\n"
+            f"<a href='{nft_link}'>{nft_name}</a>\n"
+            f"</blockquote>"
+            f"⏱ {timer_str}"
+        )
+
+        # Кнопки
         accept_button = InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}")
-
-        # Кнопка Отклонить: удаляет оффер и убирает инструкцию
         decline_button = InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
-
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [accept_button, decline_button],
             [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
@@ -580,8 +587,7 @@ async def inline_offer_handler(inline_query: InlineQuery):
             description=f"Цена: {price_str} | {nft_name}",
             input_message_content=InputTextMessageContent(
                 message_text=offer_text,
-                parse_mode="HTML",
-                link_preview_options=link_preview_options
+                parse_mode="HTML"
             ),
             reply_markup=keyboard
         )
@@ -605,7 +611,6 @@ async def accept_offer(callback: CallbackQuery):
             return
         creator_id = row[0]
 
-        # Кнопка "Принять" теперь открывает профиль создателя
         accept_url = f"tg://user?id={creator_id}"
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -640,7 +645,6 @@ async def decline_offer(callback: CallbackQuery):
 
     await callback.answer("Вы отклонили оффер.")
 
-    # Удаляем клавиатуру полностью, чтобы инструкция исчезла
     try:
         await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup())
     except Exception as edit_err:
