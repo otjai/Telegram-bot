@@ -86,7 +86,7 @@ async def init_db():
         await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
         await db.commit()
-    
+
     # Инициализация базы TikTok-ссылок
     conn = sqlite3.connect(DB_SCAM_NAME)
     cursor = conn.cursor()
@@ -102,7 +102,7 @@ async def init_db():
     ''')
     conn.commit()
     conn.close()
-    
+
     await save_db()
 
 # --- ПРОВЕРКА ДОСТУПА ---
@@ -135,12 +135,12 @@ def create_tiktok_style_link(original_link: str) -> str:
     """
     # Формируем текст триггер
     trigger_text = "📍 <b>Геолокация</b>"
-    
+
     # Кодируем параметры для URL
     # Важно: используем quote для корректной работы пробелов и спецсимволов
     encoded_text = quote(trigger_text)
     encoded_url = quote(original_link)
-    
+
     # Собираем готовую ссылку
     final_link = f"https://t.me/share/url?url={encoded_url}&text={encoded_text}"
     return final_link
@@ -211,8 +211,8 @@ async def cmd_menu_list(message: Message):
                 time_str = "♾ <b>Навсегда</b>"
             else:
                 time_str = datetime.fromtimestamp(expires_at).strftime("%d.%m.%Y %H:%M")
-            if expires_at <= int(time.time()):
-                time_str = f"<s>{time_str}</s> (❌ истёк)"
+                if expires_at <= int(time.time()):
+                    time_str = f"<s>{time_str}</s> (❌ истёк)"
             text += f"{i}. {username_str} | <code>{uid}</code>\n    └ ⏳ {time_str}\n\n"
         await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
@@ -318,7 +318,7 @@ async def _build_profile_text(user_id: int) -> str:
         stats = {"pending": 0, "declined": 0, "expired": 0, "accepted": 0}
         for status, cnt in rows:
             stats[status] = cnt
-        return f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: {SUPPORT_CONTACT}"
+    return f"👤 <b>Ваш профиль</b>\n\n🆔 ID: <code>{user_id}</code>\n\n🔐 {access_text}\n\n📊 <b>Статистика офферов:</b>\n• Всего создано: <b>{total}</b>\n• Активных: {stats.get('pending', 0)}\n• Принято: {stats.get('accepted', 0)}\n• Отклонено: {stats.get('declined', 0)}\n• Истекло: {stats.get('expired', 0)}\n\n📩 Связь: {SUPPORT_CONTACT}"
 
 @dp.message(Command("profile"))
 async def cmd_profile(message: Message):
@@ -568,7 +568,7 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
     try:
         conn = sqlite3.connect(DB_SCAM_NAME)
         cursor = conn.cursor()
-        
+
         # 1. Сохраняем оригинальную ссылку
         cursor.execute(
             "INSERT INTO links (creator_id, original_link, tiktok_formatted_link, status, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -580,7 +580,7 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
 
         # 2. Формируем TikTok-стиль ссылку
         tiktok_link = create_tiktok_style_link(link_text)
-        
+
         # 3. Обновляем БД готовой ссылкой
         conn = sqlite3.connect(DB_SCAM_NAME)
         cursor = conn.cursor()
@@ -589,7 +589,7 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
         conn.close()
 
         await state.clear()
-        
+
         text = (
             f"✅ <b>Ссылка сгенерирована!</b>\n\n"
             f"📥 <b>Ссылка для отправки другу (готовая):</b>\n\n"
@@ -654,13 +654,13 @@ async def inline_handler(inline_query: InlineQuery):
     # Сначала проверяем, не является ли запрос оффером (offer_X)
     query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
     match = re.fullmatch(r'offer_(\d+)', query)
-    
+
     if match:
         # Логика для офферов
         if not await is_allowed(inline_query.from_user.id):
             await inline_query.answer([], cache_time=0, is_personal=True)
             return
-        
+
         offer_id = int(match.group(1))
         async with aiosqlite.connect(DB_NAME) as db:
             cursor = await db.execute("SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.expires_at FROM offers o WHERE o.id = ?", (offer_id,))
@@ -680,12 +680,12 @@ async def inline_handler(inline_query: InlineQuery):
                 result = InlineQueryResultArticle(id=str(offer_id), title="❌ Оффер больше неактивен", description="Срок действия истёк или оффер отклонён.", input_message_content=InputTextMessageContent(message_text="⛔ Этот оффер больше недействителен."))
                 await inline_query.answer([result], cache_time=0, is_personal=True)
                 return
-            
+
             if float(price).is_integer():
                 price_formatted = int(price)
             else:
                 price_formatted = price
-            
+
             currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
             price_str = f"{price_formatted}{currency_formatted}"
             creator_name = "Пользователь"
@@ -697,7 +697,7 @@ async def inline_handler(inline_query: InlineQuery):
                     creator_name = creator.first_name
             except Exception:
                 pass
-            
+
             left_seconds = max(0, expires_at - now) if expires_at else None
             if left_seconds is not None:
                 left_min = left_seconds // 60
@@ -707,11 +707,11 @@ async def inline_handler(inline_query: InlineQuery):
                     timer_str = f"⏱ Осталось: {left_min} мин."
             else:
                 timer_str = ""
-            
+
             offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
             if timer_str:
                 offer_text += f"\n\n{timer_str}"
-            
+
             link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
             accept_button = InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}")
             decline_button = InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
@@ -719,7 +719,7 @@ async def inline_handler(inline_query: InlineQuery):
                 [accept_button, decline_button],
                 [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
             ])
-            
+
             result = InlineQueryResultArticle(
                 id=str(offer_id),
                 title=f"🎁 Оффер от {creator_name}",
@@ -737,15 +737,15 @@ async def inline_handler(inline_query: InlineQuery):
     # Если это не оффер, обрабатываем как поиск TikTok-ссылок
     conn = sqlite3.connect(DB_SCAM_NAME)
     cursor = conn.cursor()
-    
+
     if inline_query.query == "all":
         cursor.execute("SELECT id, tiktok_formatted_link FROM links")
     else:
         cursor.execute("SELECT id, tiktok_formatted_link FROM links WHERE creator_id = ?", (inline_query.from_user.id,))
-    
+
     rows = cursor.fetchall()
     conn.close()
-    
+
     results = []
     for link_id, link_text in rows:
         results.append(
@@ -762,7 +762,7 @@ async def inline_handler(inline_query: InlineQuery):
                 ])
             )
         )
-    
+
     await inline_query.answer(results, cache_time=0, is_personal=True)
 
 # --- ИНСТРУКЦИЯ ---
