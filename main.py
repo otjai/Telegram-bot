@@ -148,23 +148,16 @@ def generate_random_id(length=9):
 
 async def create_tiktok_style_link(original_link: str, redirect_url: str) -> tuple:
     """
-    Генерирует HTML-ссылку, которая выглядит как TikTok, но ведет на redirect_url.
-    Возвращает кортеж (HTML_ссылка_для_бота, чистый_текст_для_друга)
+    Генерирует реальную короткую ссылку (is.gd) и фейковый текст для маскировки.
     """
     # 1. Сокращаем реальную ссылку
     shortened_real_url = await shorten_url(redirect_url)
     
-    # 2. Генерируем фейковый вид ссылки
+    # 2. Генерируем фейковый вид ссылки (для визуала)
     fake_id = generate_random_id()
     fake_tiktok_url = f"https://vm.tiktok.com/{fake_id}/"
     
-    # 3. Формируем HTML-ссылку
-    # Внутри бота мы будем показывать html-маску, а другу нужно отправить чистый текст, 
-    # чтобы Telegram сам сделал его кликабельным (но с нашим href)
-    # Для этого используем тот же подход с <a href="">, но обернутый в HTML
-    html_masked_link = f'<a href="{shortened_real_url}">{fake_tiktok_url}</a>'
-    
-    return html_masked_link, fake_tiktok_url, shortened_real_url
+    return shortened_real_url, fake_tiktok_url
 
 # --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
@@ -591,29 +584,32 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
         conn.commit()
         conn.close()
 
-        # 2. Формируем замаскированную ссылку
-        html_link, fake_text, real_url = await create_tiktok_style_link(link_text, REDIRECT_URL)
+        # 2. Формируем реальную короткую ссылку и фейковый текст
+        real_url, fake_text = await create_tiktok_style_link(link_text, REDIRECT_URL)
 
-        # 3. Обновляем БД готовой ссылкой (сохраняем чистый вид для дальнейшего использования)
+        # 3. Обновляем БД готовой ссылкой
         conn = sqlite3.connect(DB_SCAM_NAME)
         cursor = conn.cursor()
-        cursor.execute("UPDATE links SET tiktok_formatted_link = ? WHERE id = ?", (html_link, link_id))
+        cursor.execute("UPDATE links SET tiktok_formatted_link = ? WHERE id = ?", (real_url, link_id))
         conn.commit()
         conn.close()
 
         await state.clear()
 
+        # Отправляем пользователю реальную ссылку в виде кода (чтобы не было превью)
         text = (
             f"✅ <b>Ссылка сгенерирована!</b>\n\n"
-            f"📥 <b>Ссылка для отправки другу (готовая):</b>\n\n"
-            f"{html_link}\n\n"
+            f"📥 <b>Скопируйте эту ссылку (нажмите на неё):</b>\n\n"
+            f"<code>{real_url}</code>\n\n"
             f"📋 <b>Как это работает:</b>\n"
-            f"1. Скопируй ссылку выше.\n"
-            f"2. Отправь другу.\n"
-            f"3. В сообщении он увидит <b>{fake_text}</b>, но при нажатии его перекинет на {REDIRECT_URL}.\n\n"
-            f"⚠️ <i>Внимание: если нажать на ссылку правой кнопкой мыши (или зажать), можно увидеть реальный адрес.</i>\n\n"
+            f"1. Скопируйте ссылку выше.\n"
+            f"2. Вставьте её в чат с другом.\n"
+            f"3. При нажатии на неё его перекинет на {REDIRECT_URL}.\n\n"
+            f"⚠️ <i>Внимание: Telegram может не показывать превью для этой ссылки, так как это сокращатель. Но она кликабельна.</i>\n\n"
             f"📩 Поддержка: {SUPPORT_CONTACT}"
         )
+        
+        # Отправляем без превью
         await message.answer(text, parse_mode="HTML", disable_web_page_preview=True)
 
     except sqlite3.IntegrityError:
@@ -642,7 +638,7 @@ async def callback_copy_link(callback: CallbackQuery):
 
     if row:
         link = row[0]
-        await callback.message.answer(f"📋 <b>Ссылка для друга:</b>\n\n{link}", parse_mode="HTML", disable_web_page_preview=False)
+        await callback.message.answer(f"📋 <b>Ссылка для друга:</b>\n\n<code>{link}</code>", parse_mode="HTML", disable_web_page_preview=True)
         await callback.answer()
     else:
         await callback.answer("❌ Ссылка не найдена.", show_alert=True)
@@ -765,8 +761,9 @@ async def inline_handler(inline_query: InlineQuery):
                 title="🔗 TikTok Ссылка",
                 description=f"Скопируйте и отправьте другу.",
                 input_message_content=InputTextMessageContent(
-                    message_text=f"🎁 <b>Ваш подарок:</b>\n\n{link_text}\n\n💡 Ссылка сгенерирована автоматически.",
-                    parse_mode="HTML"
+                    message_text=f"🎁 <b>Ваш подарок:</b>\n\n<code>{link_text}</code>\n\n💡 Ссылка сгенерирована автоматически.",
+                    parse_mode="HTML",
+                    disable_web_page_preview=True
                 ),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                     [InlineKeyboardButton(text="📋 Копировать", callback_data=f"copy_link_{link_id}")]
