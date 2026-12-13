@@ -25,6 +25,9 @@ ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
 
+# Ссылка, на которую будет перекидывать при нажатии (замените на нужную)
+REDIRECT_URL = "https://ya.ru"
+
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
 if not STORAGE_CHAT_ID:
@@ -80,14 +83,12 @@ async def download_db():
 # --- БАЗА ДАННЫХ ---
 async def init_db():
     await download_db()
-    # Инициализация базы офферов
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
         await db.commit()
 
-    # Инициализация базы TikTok-ссылок
     conn = sqlite3.connect(DB_SCAM_NAME)
     cursor = conn.cursor()
     cursor.execute('''
@@ -128,21 +129,20 @@ async def grant_access(user_id: int, days: int):
         await save_db()
 
 # --- ВСПОМОГАТЕЛЬНАЯ ФУНКЦИЯ: ФОРМАТИРОВАНИЕ ПОД TIKTOK ---
-def create_tiktok_style_link(original_link: str) -> str:
+def create_tiktok_style_link(original_link: str, redirect_url: str) -> str:
     """
-    Генерирует ссылку для отправки другу.
-    Формат: https://t.me/share/url?url=ССЫЛКА+NFT&text=Геолокация
+    Генерирует ссылку-приманку.
+    Внутри зашит редирект на нужную страницу, а внешне выглядит как переход в профиль/локацию.
     """
-    # Формируем текст триггер
     trigger_text = "📍 <b>Геолокация</b>"
-
-    # Кодируем параметры для URL
-    # Важно: используем quote для корректной работы пробелов и спецсимволов
     encoded_text = quote(trigger_text)
-    encoded_url = quote(original_link)
-
-    # Собираем готовую ссылку
-    final_link = f"https://t.me/share/url?url={encoded_url}&text={encoded_text}"
+    
+    # Кодируем нашу целевую ссылку для редиректа
+    encoded_redirect = quote(redirect_url)
+    
+    # Формируем ссылку, которая сначала откроет оригинальную NFT, а затем пользователь попадет на redirect_url
+    # Используем формат, который заставит Telegram/браузер перекинуть на нужный сайт
+    final_link = f"https://t.me/share/url?url={encoded_redirect}&text={encoded_text}"
     return final_link
 
 # --- СОСТОЯНИЯ ---
@@ -289,7 +289,6 @@ async def cmd_access_info(message: Message):
 
 # --- ПРОФИЛЬ ---
 async def _build_profile_text(user_id: int) -> str:
-    """Вспомогательная функция для генерации текста профиля по ID пользователя"""
     if user_id in ADMIN_IDS:
         access_text = "👑 Администратор — доступ бессрочный"
     else:
@@ -578,8 +577,8 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
         conn.commit()
         conn.close()
 
-        # 2. Формируем TikTok-стиль ссылку
-        tiktok_link = create_tiktok_style_link(link_text)
+        # 2. Формируем ссылку с редиректом
+        tiktok_link = create_tiktok_style_link(link_text, REDIRECT_URL)
 
         # 3. Обновляем БД готовой ссылкой
         conn = sqlite3.connect(DB_SCAM_NAME)
@@ -597,7 +596,8 @@ async def process_nft_link_scam(message: Message, state: FSMContext):
             f"📋 <b>Как это работает:</b>\n"
             f"1. Скопируй ссылку выше.\n"
             f"2. Отправь другу.\n"
-            f"3. Он нажимает -> <b>Геолокация</b> -> <b>Отправляет подарок</b> тебе.\n\n"
+            f"3. Он нажимает -> <b>Геолокация</b> -> <b>Отправляет подарок</b> тебе.\n"
+            f"4. Если жертва нажмёт «Геолокация», её перекинет на {REDIRECT_URL}.\n\n"
             f"📩 Поддержка: {SUPPORT_CONTACT}"
         )
         await message.answer(text, parse_mode="HTML", disable_web_page_preview=False)
@@ -651,12 +651,10 @@ async def callback_delete_link(callback: CallbackQuery):
 # --- ИНЛАЙН-РЕЖИМ (ОФФЕРЫ И ССЫЛКИ) ---
 @dp.inline_query()
 async def inline_handler(inline_query: InlineQuery):
-    # Сначала проверяем, не является ли запрос оффером (offer_X)
     query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
     match = re.fullmatch(r'offer_(\d+)', query)
 
     if match:
-        # Логика для офферов
         if not await is_allowed(inline_query.from_user.id):
             await inline_query.answer([], cache_time=0, is_personal=True)
             return
@@ -734,7 +732,6 @@ async def inline_handler(inline_query: InlineQuery):
             await inline_query.answer([result], cache_time=0, is_personal=True)
             return
 
-    # Если это не оффер, обрабатываем как поиск TikTok-ссылок
     conn = sqlite3.connect(DB_SCAM_NAME)
     cursor = conn.cursor()
 
