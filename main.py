@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import time
+import sqlite3
 import aiosqlite
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
@@ -21,7 +22,7 @@ from aiogram.types import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
-SUPPORT_CONTACT = "@assgb"  # <--- ИЗМЕНЕНО ЗДЕСЬ
+SUPPORT_CONTACT = "@assgb"
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -34,6 +35,7 @@ dp = Dispatcher()
 
 os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
+DB_SCAM_NAME = "data/scam_links.db"
 OFFER_TTL_MINUTES = 59
 
 # --- ТАРИФЫ ---
@@ -77,11 +79,28 @@ async def download_db():
 # --- БАЗА ДАННЫХ ---
 async def init_db():
     await download_db()
+    # Инициализация базы офферов
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
         await db.commit()
+    
+    # Инициализация базы TikTok-ссылок
+    conn = sqlite3.connect(DB_SCAM_NAME)
+    cursor = conn.cursor()
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS links (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            creator_id INTEGER,
+            tiktok_link TEXT UNIQUE,
+            status TEXT DEFAULT 'pending',
+            created_at INTEGER
+        )
+    ''')
+    conn.commit()
+    conn.close()
+    
     await save_db()
 
 # --- ПРОВЕРКА ДОСТУПА ---
@@ -113,12 +132,16 @@ class OfferStates(StatesGroup):
     waiting_for_currency = State()
     waiting_for_ttl = State()
 
+class LinkStates(StatesGroup):
+    waiting_for_nft = State()
+
 # --- КНОПКИ ---
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
+        [InlineKeyboardButton(text="🔗 Создать TikTok-ссылку", callback_data="create_link")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
     ])
 
@@ -133,6 +156,13 @@ def confirm_order_kb(tariff_id):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Оплатить", callback_data=f"confirm_{tariff_id}")],
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
+    ])
+
+def link_management_kb(link_id: int):
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📋 Копировать ссылку", callback_data=f"copy_link_{link_id}")],
+        [InlineKeyboardButton(text="➖ Удалить", callback_data=f"delete_link_{link_id}")],
+        [InlineKeyboardButton(text="⬅️ Меню", callback_data="back_to_menu")],
     ])
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
@@ -431,7 +461,6 @@ async def cmd_create(message: Message, state: FSMContext):
     await message.answer("🛠 Создание нового оффера\n\n🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок.")
     await state.set_state(OfferStates.waiting_for_nft_link)
 
-# Обработчик кнопки "Создать оффер" (запускает ту же логику, что и /offer)
 @dp.callback_query(F.data == "create_offer")
 async def callback_create_offer(callback: CallbackQuery, state: FSMContext):
     if not await is_allowed(callback.from_user.id):
@@ -443,7 +472,7 @@ async def callback_create_offer(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 @dp.message(OfferStates.waiting_for_nft_link)
-async def process_nft_link(message: Message, state: FSMContext):
+async def process_nft_link_offer(message: Message, state: FSMContext):
     if not message.text:
         return
     link = message.text.strip()
@@ -504,88 +533,191 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(f"🎁 <b>Ваш оффер готов!</b>\n\nID оффера: <code>{offer_id}</code>\n⏱ Срок действия: <b>{ttl_minutes} мин.</b>\n\n👉 Чтобы отправить его, скопируйте эту команду и вставьте в чат:\n\n<code>{inline_command}</code>\n\n<i>(Нажмите на текст выше, чтобы скопировать)</i>\n\n📩 Поддержка: {SUPPORT_CONTACT}", parse_mode="HTML")
     await callback.answer()
 
-# --- ИНЛАЙН-РЕЖИМ ---
-@dp.inline_query()
-async def inline_offer_handler(inline_query: InlineQuery):
-    if not await is_allowed(inline_query.from_user.id):
-        await inline_query.answer([], cache_time=0, is_personal=True)
+# --- КОМАНДА /SCAMURL (TIKTOK ССЫЛКИ) ---
+@dp.message(Command("scamurl"))
+async def cmd_scamurl(message: Message, state: FSMContext):
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("❌ Команда доступна только администраторам.")
         return
+    await message.answer("🔗 Команда <b>/scamurl</b> активирована.\n\nОтправьте ссылку на NFT или GIF:")
+    await state.set_state(LinkStates.waiting_for_nft)
+
+@dp.message(LinkStates.waiting_for_nft)
+async def process_nft_link_scam(message: Message, state: FSMContext):
+    link_text = message.text.strip()
+    try:
+        conn = sqlite3.connect(DB_SCAM_NAME)
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO links (creator_id, tiktok_link, status, created_at) VALUES (?, ?, ?, ?)",
+            (message.from_user.id, link_text, 'pending', int(datetime.now().timestamp()))
+        )
+        link_id = cursor.lastrowid
+        conn.commit()
+        conn.close()
+
+        await state.clear()
+        await message.answer("✅ <b>Ссылка сгенерирована!</b>\n\nID: <code>{}</code>\nСкопируйте её и отправьте другу:\n\n<code>{}</code>".format(link_id, link_text), parse_mode="HTML", disable_web_page_preview=False)
+
+    except sqlite3.IntegrityError:
+        await message.answer("❌ Ссылка уже есть в списке.")
+    except Exception as e:
+        logging.error(e)
+        await message.answer("❌ Произошла ошибка.")
+
+@dp.callback_query(F.data == "create_link")
+async def callback_create_link(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("❌ Доступ закрыт.", show_alert=True)
+        return
+    await callback.message.answer("🔗 Отправьте ссылку на NFT или GIF:")
+    await state.set_state(LinkStates.waiting_for_nft)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("copy_link_"))
+async def callback_copy_link(callback: CallbackQuery):
+    link_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_SCAM_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT tiktok_link FROM links WHERE id = ?", (link_id,))
+    row = cursor.fetchone()
+    conn.close()
+
+    if row:
+        link = row[0]
+        await callback.message.answer(f"📋 <b>Ссылка для друга:</b>\n\n{link}", parse_mode="HTML", disable_web_page_preview=False)
+        await callback.answer()
+    else:
+        await callback.answer("❌ Ссылка не найдена.", show_alert=True)
+
+@dp.callback_query(F.data.startswith("delete_link_"))
+async def callback_delete_link(callback: CallbackQuery):
+    link_id = int(callback.data.split("_")[2])
+    conn = sqlite3.connect(DB_SCAM_NAME)
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM links WHERE id = ?", (link_id,))
+    conn.commit()
+    conn.close()
+
+    await callback.message.edit_text("🗑 Ссылка удалена.")
+    await callback.answer()
+
+# --- ИНЛАЙН-РЕЖИМ (ОФФЕРЫ И ССЫЛКИ) ---
+@dp.inline_query()
+async def inline_handler(inline_query: InlineQuery):
+    # Сначала проверяем, не является ли запрос оффером (offer_X)
     query = re.sub(r'[^a-zA-Z0-9_]', '', inline_query.query)
     match = re.fullmatch(r'offer_(\d+)', query)
-    if not match:
-        await inline_query.answer([], cache_time=0, is_personal=True)
-        return
-    offer_id = int(match.group(1))
-    async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.expires_at FROM offers o WHERE o.id = ?", (offer_id,))
-        row = await cursor.fetchone()
-        if not row:
+    
+    if match:
+        # Логика для офферов
+        if not await is_allowed(inline_query.from_user.id):
             await inline_query.answer([], cache_time=0, is_personal=True)
             return
-        nft_link, nft_name, price, currency, status, creator_id, expires_at = row
-        now = int(time.time())
-        is_expired = expires_at is not None and expires_at <= now
-        if status != "pending" or is_expired:
-            if is_expired and status == "pending":
-                async with aiosqlite.connect(DB_NAME) as db:
-                    await db.execute("UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,))
-                    await db.commit()
-                await save_db()
-            result = InlineQueryResultArticle(id=str(offer_id), title="❌ Оффер больше неактивен", description="Срок действия истёк или оффер отклонён.", input_message_content=InputTextMessageContent(message_text="⛔ Этот оффер больше недействителен."))
+        
+        offer_id = int(match.group(1))
+        async with aiosqlite.connect(DB_NAME) as db:
+            cursor = await db.execute("SELECT o.nft_link, o.nft_name, o.price, o.currency, o.status, o.creator_id, o.expires_at FROM offers o WHERE o.id = ?", (offer_id,))
+            row = await cursor.fetchone()
+            if not row:
+                await inline_query.answer([], cache_time=0, is_personal=True)
+                return
+            nft_link, nft_name, price, currency, status, creator_id, expires_at = row
+            now = int(time.time())
+            is_expired = expires_at is not None and expires_at <= now
+            if status != "pending" or is_expired:
+                if is_expired and status == "pending":
+                    async with aiosqlite.connect(DB_NAME) as db:
+                        await db.execute("UPDATE offers SET status = 'expired' WHERE id = ?", (offer_id,))
+                        await db.commit()
+                    await save_db()
+                result = InlineQueryResultArticle(id=str(offer_id), title="❌ Оффер больше неактивен", description="Срок действия истёк или оффер отклонён.", input_message_content=InputTextMessageContent(message_text="⛔ Этот оффер больше недействителен."))
+                await inline_query.answer([result], cache_time=0, is_personal=True)
+                return
+            
+            if float(price).is_integer():
+                price_formatted = int(price)
+            else:
+                price_formatted = price
+            
+            currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
+            price_str = f"{price_formatted}{currency_formatted}"
+            creator_name = "Пользователь"
+            try:
+                creator = await bot.get_chat(creator_id)
+                if creator.username:
+                    creator_name = f"@{creator.username}"
+                elif creator.first_name:
+                    creator_name = creator.first_name
+            except Exception:
+                pass
+            
+            left_seconds = max(0, expires_at - now) if expires_at else None
+            if left_seconds is not None:
+                left_min = left_seconds // 60
+                if left_min >= 60:
+                    timer_str = f"⏱ Осталось: {left_min // 60} ч. {left_min % 60} мин."
+                else:
+                    timer_str = f"⏱ Осталось: {left_min} мин."
+            else:
+                timer_str = ""
+            
+            offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
+            if timer_str:
+                offer_text += f"\n\n{timer_str}"
+            
+            link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
+            accept_button = InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}")
+            decline_button = InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
+            keyboard = InlineKeyboardMarkup(inline_keyboard=[
+                [accept_button, decline_button],
+                [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
+            ])
+            
+            result = InlineQueryResultArticle(
+                id=str(offer_id),
+                title=f"🎁 Оффер от {creator_name}",
+                description=f"Цена: {price_str} | {nft_name}",
+                input_message_content=InputTextMessageContent(
+                    message_text=offer_text,
+                    parse_mode="HTML",
+                    link_preview_options=link_preview_options
+                ),
+                reply_markup=keyboard
+            )
             await inline_query.answer([result], cache_time=0, is_personal=True)
             return
-        if float(price).is_integer():
-            price_formatted = int(price)
-        else:
-            price_formatted = price
-        currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
-        price_str = f"{price_formatted}{currency_formatted}"
-        creator_name = "Пользователь"
-        try:
-            creator = await bot.get_chat(creator_id)
-            if creator.username:
-                creator_name = f"@{creator.username}"
-            elif creator.first_name:
-                creator_name = creator.first_name
-        except Exception:
-            pass
-        left_seconds = max(0, expires_at - now) if expires_at else None
-        if left_seconds is not None:
-            left_min = left_seconds // 60
-            if left_min >= 60:
-                timer_str = f"⏱ Осталось: {left_min // 60} ч. {left_min % 60} мин."
-            else:
-                timer_str = f"⏱ Осталось: {left_min} мин."
-        else:
-            timer_str = ""
-        offer_text = f"🎁 {creator_name} предлагает вам\n{price_str} за ваш уникальный подарок\n<a href='{nft_link}'>{nft_name}</a>"
-        if timer_str:
-            offer_text += f"\n\n{timer_str}"
-        link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
 
-        # Кнопка Принять: использует URL для открытия профиля (где можно отправить подарок)
-        accept_button = InlineKeyboardButton(text="✅ Принять", url=f"tg://user?id={creator_id}")
-
-        # Кнопка Отклонить: удаляет оффер и убирает инструкцию
-        decline_button = InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}")
-
-        keyboard = InlineKeyboardMarkup(inline_keyboard=[
-            [accept_button, decline_button],
-            [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
-        ])
-
-        result = InlineQueryResultArticle(
-            id=str(offer_id),
-            title=f"🎁 Оффер от {creator_name}",
-            description=f"Цена: {price_str} | {nft_name}",
-            input_message_content=InputTextMessageContent(
-                message_text=offer_text,
-                parse_mode="HTML",
-                link_preview_options=link_preview_options
-            ),
-            reply_markup=keyboard
+    # Если это не оффер, обрабатываем как поиск TikTok-ссылок
+    conn = sqlite3.connect(DB_SCAM_NAME)
+    cursor = conn.cursor()
+    
+    if inline_query.query == "all":
+        cursor.execute("SELECT id, tiktok_link FROM links")
+    else:
+        cursor.execute("SELECT id, tiktok_link FROM links WHERE creator_id = ?", (inline_query.from_user.id,))
+    
+    rows = cursor.fetchall()
+    conn.close()
+    
+    results = []
+    for link_id, link_text in rows:
+        results.append(
+            InlineQueryResultArticle(
+                id=str(link_id),
+                title="🔗 TikTok Ссылка",
+                description=f"Скопируйте и отправьте другу.",
+                input_message_content=InputTextMessageContent(
+                    message_text=f"🎁 <b>Ваш подарок:</b>\n\n{link_text}\n\n💡 Ссылка сгенерирована автоматически.",
+                    parse_mode="HTML"
+                ),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                    [InlineKeyboardButton(text="📋 Копировать", callback_data=f"copy_link_{link_id}")]
+                ])
+            )
         )
-        await inline_query.answer([result], cache_time=0, is_personal=True)
+    
+    await inline_query.answer(results, cache_time=0, is_personal=True)
 
 # --- ИНСТРУКЦИЯ ---
 @dp.callback_query(F.data.startswith("instruction_"))
@@ -605,7 +737,6 @@ async def accept_offer(callback: CallbackQuery):
             return
         creator_id = row[0]
 
-        # Кнопка "Принять" теперь открывает профиль создателя
         accept_url = f"tg://user?id={creator_id}"
 
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -640,7 +771,6 @@ async def decline_offer(callback: CallbackQuery):
 
     await callback.answer("Вы отклонили оффер.")
 
-    # Удаляем клавиатуру полностью, чтобы инструкция исчезла
     try:
         await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup())
     except Exception as edit_err:
@@ -681,6 +811,7 @@ async def main():
 
     admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
+        BotCommand(command="scamurl", description="Создать TikTok-ссылку"),
     ]
     for admin_id in ADMIN_IDS:
         await bot.set_my_commands(
