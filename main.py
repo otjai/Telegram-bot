@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import logging
 import os
 import time
@@ -43,6 +44,22 @@ OFFER_TTL_MINUTES = 59
 _login_client = None
 _pending_phone = None
 _pending_2fa = False
+
+# --- ВОССТАНОВЛЕНИЕ СЕССИИ ИЗ ПЕРЕМЕННОЙ ---
+def restore_session_from_b64():
+    b64 = os.getenv("SESSION_B64", "").strip()
+    if not b64:
+        return
+    session_file = f"{SESSION_PATH}.session"
+    if os.path.exists(session_file):
+        return
+    try:
+        raw = base64.b64decode(b64)
+        with open(session_file, "wb") as f:
+            f.write(raw)
+        logging.info("Сессия восстановлена из SESSION_B64")
+    except Exception as e:
+        logging.error(f"Не удалось восстановить сессию: {e}")
 
 # --- ТАРИФЫ ---
 TARIFFS = {
@@ -155,6 +172,29 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
+# --- КОМАНДА /SESSION: ОТПРАВЛЯЕТ BASE64 СЕССИИ В ЧАТ ---
+@dp.message(Command("session"))
+async def cmd_session(message: Message):
+    if message.from_user.id not in ADMIN_IDS:
+        return
+
+    session_file = f"{SESSION_PATH}.session"
+    if not os.path.exists(session_file):
+        await message.answer("❌ Файл сессии не найден. Сначала пройдите /login, /code, /password.")
+        return
+
+    try:
+        with open(session_file, "rb") as f:
+            raw = f.read()
+        b64 = base64.b64encode(raw).decode()
+        await message.answer(
+            f"<b>SESSION_B64</b> (скопируйте целиком и вставьте в Railway Variables):\n\n"
+            f"<code>{b64}</code>",
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: {e}")
+
 # --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
 @dp.message(Command("login"))
 async def cmd_login(message: Message):
@@ -256,7 +296,8 @@ async def cmd_password(message: Message):
         await message.answer(
             f"✅ Авторизация прошла!\n"
             f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
-            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>",
+            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>\n\n"
+            f"Теперь выполните /session и сохраните строку в Railway Variables как SESSION_B64.",
             parse_mode="HTML"
         )
     except Exception as e:
@@ -860,6 +901,7 @@ async def cleanup_expired_offers():
 
 # --- ЗАПУСК ---
 async def main():
+    restore_session_from_b64()
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
 
