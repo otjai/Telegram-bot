@@ -523,9 +523,8 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- КОМАНДА /offer_<id>: БОТ САМ ПУБЛИКУЕТ ОФФЕР ---
-@dp.message(F.text.startswith("/offer_"))
-async def publish_offer_command(message: Message):
+# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА (общая для обычных и Business-чатов) ---
+async def _publish_offer(message: Message):
     if not message.text:
         return
 
@@ -542,6 +541,8 @@ async def publish_offer_command(message: Message):
     except (IndexError, ValueError):
         await message.answer("❌ Неверный формат команды.")
         return
+
+    logging.info(f"[OFFER] id={offer_id}, user={message.from_user.id if message.from_user else None}, chat={message.chat.id}")
 
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт.")
@@ -593,8 +594,8 @@ async def publish_offer_command(message: Message):
     preview_text = f"https://t.me/nft/{nft_name}"
     try:
         await message.delete()
-    except Exception:
-        pass
+    except Exception as e:
+        logging.warning(f"Не удалось удалить сообщение команды: {e}")
 
     preview_msg = await message.answer(
         preview_text,
@@ -628,6 +629,15 @@ async def publish_offer_command(message: Message):
             (sent.chat.id, sent.message_id, preview_msg.message_id, offer_id)
         )
         await db.commit()
+
+# --- ХЕНДЛЕРЫ ДЛЯ /offer_<id>: ОБЫЧНЫЕ И BUSINESS-ЧАТЫ ---
+@dp.message(F.text.startswith("/offer_"))
+async def publish_offer_command(message: Message):
+    await _publish_offer(message)
+
+@dp.business_message(F.text.startswith("/offer_"))
+async def publish_offer_command_business(message: Message):
+    await _publish_offer(message)
 
 # --- ИНСТРУКЦИЯ ---
 @dp.callback_query(F.data.startswith("instruction_"))
