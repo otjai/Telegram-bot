@@ -537,6 +537,17 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
+async def auto_delete_message(message: Message, delay: int = 3):
+    await asyncio.sleep(delay)
+    try:
+        await message.delete()
+    except Exception as e:
+        logging.warning(f"[auto_delete] delete failed: {e}")
+        try:
+            await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
+        except Exception as e2:
+            logging.warning(f"[auto_delete] bot.delete_message failed: {e2}")
+
 async def _delete_command_message(message: Message):
     try:
         await message.delete()
@@ -597,7 +608,6 @@ async def _publish_offer(message: Message):
     except (IndexError, ValueError):
         return
 
-    # Защита от повторной публикации одного оффера в течение 3 секунд
     now_ts = time.time()
     last = _processed_offer_ids.get(offer_id)
     if last and now_ts - last < 3:
@@ -637,9 +647,14 @@ async def _publish_offer(message: Message):
     timer_str = f"⏳ {left_min // 60} ч. {left_min % 60} мин." if left_min >= 60 else f"⏳ {left_min} мин."
 
     offer_text = (
-        f"<b>Пользователь {creator_name} предлагает Вам "
-        f"{price_formatted} {currency_formatted}</b> за коллекционный предмет "
-        f"<b>{nft_name}</b>.\n\n{timer_str}"
+        f"<b>Пользователь\n"
+        f"{creator_name}\n"
+        f"предлагает Вам\n"
+        f"{price_formatted} {currency_formatted}\n"
+        f"за коллекционный\n"
+        f"предмет\n"
+        f"{nft_name}.</b>\n\n"
+        f"{timer_str}"
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -647,7 +662,6 @@ async def _publish_offer(message: Message):
         InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}")
     ]])
 
-    # Отправляем один оффер
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
@@ -669,7 +683,6 @@ async def _publish_offer(message: Message):
         )
         await db.commit()
 
-# Только business-хендлер, чтобы не было дубля
 @dp.business_message(F.text.startswith("/offer_"))
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
@@ -727,7 +740,10 @@ async def instruction_offer(callback: CallbackQuery):
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT status, chat_id, message_id FROM offers WHERE id = ?", (offer_id,))
+        cursor = await db.execute(
+            "SELECT status, chat_id, message_id FROM offers WHERE id = ?",
+            (offer_id,)
+        )
         row = await cursor.fetchone()
         if not row:
             await callback.answer("❌ Оффер не найден.", show_alert=True)
@@ -740,6 +756,7 @@ async def decline_offer(callback: CallbackQuery):
         await db.commit()
     await save_db()
     await callback.answer("Оффер отклонён.", show_alert=False)
+
     deleted = False
     try:
         if chat_id and message_id:
@@ -750,17 +767,20 @@ async def decline_offer(callback: CallbackQuery):
             deleted = True
     except Exception as e:
         logging.warning(f"[decline] delete failed: {e}")
+
     if not deleted:
         try:
             await callback.message.delete()
             deleted = True
         except Exception:
             pass
+
     if not deleted:
         try:
             await callback.message.edit_text("⛔ Оффер недействителен.", parse_mode="HTML")
-        except Exception:
-            pass
+            asyncio.create_task(auto_delete_message(callback.message, 3))
+        except Exception as e:
+            logging.warning(f"[decline] edit_text failed: {e}")
 
 async def cleanup_expired_offers():
     while True:
