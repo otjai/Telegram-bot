@@ -45,8 +45,7 @@ async def send_native_offer(offer_id: int, target_chat):
         logging.warning("В текущей версии Telethon нет метода для Gift Offer.")
         await client.send_message(
             target_chat,
-            f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\n"
-            f"NFT: {nft_link}"
+            f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
         )
         return
 
@@ -68,26 +67,25 @@ async def handler_offer(event):
         pass
 
 async def main():
-    # Ждём появления файла сессии
     while not os.path.exists(SESSION_FILE):
-        logging.warning("Сессия не найдена. Жду, пока main.py создаст её через /login...")
+        logging.warning("Сессия не найдена. Жду /login...")
         await asyncio.sleep(5)
 
-    # Подключаемся один раз
-    try:
-        await client.connect()
-    except Exception as e:
-        logging.error(f"Ошибка подключения: {e}")
-        return
-
-    # Ждём, пока сессия станет авторизованной (после /login + /code + /password)
-    while not await client.is_user_authorized():
-        logging.warning("Сессия есть, но не авторизована. Жду /login в боте...")
-        await asyncio.sleep(5)
-
-    me = await client.get_me()
-    logging.info(f"Userbot запущен: {me.username or me.first_name} ({me.id})")
-    await client.run_until_disconnected()
+    while True:
+        try:
+            await client.connect()
+            if await client.is_user_authorized():
+                me = await client.get_me()
+                logging.info(f"Userbot запущен: {me.username or me.first_name} ({me.id})")
+                await client.run_until_disconnected()
+                return
+            else:
+                logging.warning("Сессия не авторизована. Переподключаюсь через 10 сек...")
+                await client.disconnect()
+                await asyncio.sleep(10)
+        except Exception as e:
+            logging.error(f"Ошибка подключения: {e}")
+            await asyncio.sleep(10)
 
 if __name__ == "__main__":
     asyncio.run(main())
