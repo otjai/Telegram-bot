@@ -23,7 +23,9 @@ API_HASH = os.getenv("API_HASH", "")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
-SESSION_PATH = os.getenv("SESSION_PATH", "/data/offer_session")
+
+# ВАЖНО: без ведущего "/", чтобы файл сессии создавался в рабочей папке проекта
+SESSION_PATH = os.getenv("SESSION_PATH", "offer_session")
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -170,7 +172,7 @@ async def cmd_login(message: Message):
         await message.answer("❌ Формат: <code>/login +79001234567</code>", parse_mode="HTML")
         return
 
-    phone = parts[1].strip()
+    phone = parts[1].strip().replace(" ", "")
     try:
         _login_client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
         await _login_client.connect()
@@ -596,7 +598,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА (одно сообщение, без видимой ссылки) ---
+# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА ---
 async def _publish_offer(message: Message):
     if not message.text:
         return
@@ -701,7 +703,7 @@ async def _publish_offer(message: Message):
         )
         await db.commit()
 
-# --- ХЕНДЛЕРЫ ДЛЯ /offer_<id>: ОБЫЧНЫЕ И BUSINESS-ЧАТЫ ---
+# --- ХЕНДЛЕРЫ ДЛЯ /offer_<id> ---
 @dp.message(F.text.startswith("/offer_"))
 async def publish_offer_command(message: Message):
     await _publish_offer(message)
@@ -766,7 +768,7 @@ async def accept_offer(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
-# --- ОТКЛОНИТЬ (просто удаляет сообщение) ---
+# --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
