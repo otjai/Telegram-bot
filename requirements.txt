@@ -2,3 +2,4 @@ aiogram
 aiosqlite
 telethon
 python-socks[asyncio]
+telethon==1.36.0
