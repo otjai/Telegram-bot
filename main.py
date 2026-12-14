@@ -15,6 +15,7 @@ from aiogram.types import (
     PreCheckoutQuery
 )
 from telethon import TelegramClient
+from telethon.errors import SessionPasswordNeededError
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -23,8 +24,6 @@ API_HASH = os.getenv("API_HASH", "")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
-
-# ВАЖНО: без ведущего "/", чтобы файл сессии создавался в рабочей папке проекта
 SESSION_PATH = os.getenv("SESSION_PATH", "offer_session")
 
 if not BOT_TOKEN:
@@ -43,6 +42,7 @@ OFFER_TTL_MINUTES = 59
 # --- ГЛОБАЛЬНЫЕ ДЛЯ ЛОГИНА USERBOT ---
 _login_client = None
 _pending_phone = None
+_pending_2fa = False
 
 # --- ТАРИФЫ ---
 TARIFFS = {
@@ -158,7 +158,7 @@ def confirm_order_kb(tariff_id):
 # --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
 @dp.message(Command("login"))
 async def cmd_login(message: Message):
-    global _login_client, _pending_phone
+    global _login_client, _pending_phone, _pending_2fa
 
     if message.from_user.id not in ADMIN_IDS:
         return
@@ -178,6 +178,7 @@ async def cmd_login(message: Message):
         await _login_client.connect()
         await _login_client.send_code_request(phone)
         _pending_phone = phone
+        _pending_2fa = False
         await message.answer(
             f"✅ Код отправлен на <code>{phone}</code>.\n\n"
             f"Введите: <code>/code 12345</code>",
@@ -189,7 +190,7 @@ async def cmd_login(message: Message):
 
 @dp.message(Command("code"))
 async def cmd_code(message: Message):
-    global _login_client, _pending_phone
+    global _login_client, _pending_phone, _pending_2fa
 
     if message.from_user.id not in ADMIN_IDS:
         return
@@ -210,6 +211,48 @@ async def cmd_code(message: Message):
         await _login_client.disconnect()
         _login_client = None
         _pending_phone = None
+        _pending_2fa = False
+        await message.answer(
+            f"✅ Авторизация прошла!\n"
+            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
+            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>",
+            parse_mode="HTML"
+        )
+    except SessionPasswordNeededError:
+        _pending_2fa = True
+        await message.answer(
+            "🔐 На аккаунте включён 2FA (облачный пароль).\n\n"
+            "Введите: <code>/password ТВОЙ_ПАРОЛЬ</code>",
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        logging.error(f"code error: {e}")
+        await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
+
+@dp.message(Command("password"))
+async def cmd_password(message: Message):
+    global _login_client, _pending_phone, _pending_2fa
+
+    if message.from_user.id not in ADMIN_IDS:
+        return
+
+    if _login_client is None or not _pending_2fa:
+        await message.answer("❌ Сначала выполните /login и /code")
+        return
+
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("❌ Формат: <code>/password 123456</code>", parse_mode="HTML")
+        return
+
+    password = parts[1].strip()
+    try:
+        await _login_client.sign_in(password=password)
+        me = await _login_client.get_me()
+        await _login_client.disconnect()
+        _login_client = None
+        _pending_phone = None
+        _pending_2fa = False
         await message.answer(
             f"✅ Авторизация прошла!\n"
             f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
@@ -217,7 +260,7 @@ async def cmd_code(message: Message):
             parse_mode="HTML"
         )
     except Exception as e:
-        logging.error(f"code error: {e}")
+        logging.error(f"password error: {e}")
         await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
