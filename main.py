@@ -626,6 +626,29 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
+# --- УДАЛЕНИЕ КОМАНДЫ /offer_XX С НЕСКОЛЬКИМИ ПОПЫТКАМИ ---
+async def _delete_command_message(message: Message):
+    # 1) прямое удаление
+    try:
+        await message.delete()
+        return True
+    except Exception as e:
+        logging.warning(f"[publish] delete command message failed: {e}")
+
+    # 2) удаление через bot.delete_message
+    try:
+        await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
+        return True
+    except Exception as e:
+        logging.warning(f"[publish] bot.delete_message command failed: {e}")
+
+    # 3) если удалить нельзя — хотя бы затираем текст команды
+    try:
+        await message.edit_text("…", parse_mode="HTML")
+    except Exception as e:
+        logging.warning(f"[publish] edit command message failed: {e}")
+    return False
+
 async def _publish_offer(message: Message):
     if not message.text:
         return
@@ -707,11 +730,7 @@ async def _publish_offer(message: Message):
         ]
     ])
 
-    try:
-        await message.delete()
-    except Exception as e:
-        logging.warning(f"Не удалось удалить сообщение команды: {e}")
-
+    # Сначала публикуем карточку, потом пытаемся удалить команду
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
@@ -722,6 +741,9 @@ async def _publish_offer(message: Message):
         ),
         reply_markup=keyboard
     )
+
+    # Удаляем сообщение команды
+    await _delete_command_message(message)
 
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute(
