@@ -523,7 +523,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА (общая для обычных и Business-чатов) ---
+# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА (одно сообщение: NFT сверху, текст снизу) ---
 async def _publish_offer(message: Message):
     if not message.text:
         return
@@ -572,7 +572,7 @@ async def _publish_offer(message: Message):
 
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
-    price_str = f"{price_formatted} {currency_formatted}"
+    price_str = f"{price_formatted}{currency_formatted}"
 
     creator_name = "Пользователь"
     try:
@@ -590,20 +590,9 @@ async def _publish_offer(message: Message):
     else:
         timer_str = f"Предложение действует еще {left_min} мин."
 
-    # 1. Сначала карточка NFT (превью сверху)
-    preview_text = f"https://t.me/nft/{nft_name}"
-    try:
-        await message.delete()
-    except Exception as e:
-        logging.warning(f"Не удалось удалить сообщение команды: {e}")
-
-    preview_msg = await message.answer(
-        preview_text,
-        link_preview_options=LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
-    )
-
-    # 2. Потом текст оффера с кнопками
+    # Одно сообщение: ссылка-превью сверху, текст оффера снизу
     offer_text = (
+        f"<a href='{nft_link}'>https://t.me/nft/{nft_name}</a>\n\n"
         f"<b>Пользователь {creator_name} предлагает Вам {price_str}</b> "
         f"за коллекционный предмет <b>{nft_name}</b>.\n\n"
         f"{timer_str}"
@@ -617,16 +606,26 @@ async def _publish_offer(message: Message):
         [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
     ])
 
+    try:
+        await message.delete()
+    except Exception as e:
+        logging.warning(f"Не удалось удалить сообщение команды: {e}")
+
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
+        link_preview_options=LinkPreviewOptions(
+            url=nft_link,
+            prefer_large_media=True,
+            show_above_text=True
+        ),
         reply_markup=keyboard
     )
 
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute(
-            "UPDATE offers SET chat_id = ?, message_id = ?, preview_message_id = ? WHERE id = ?",
-            (sent.chat.id, sent.message_id, preview_msg.message_id, offer_id)
+            "UPDATE offers SET chat_id = ?, message_id = ? WHERE id = ?",
+            (sent.chat.id, sent.message_id, offer_id)
         )
         await db.commit()
 
@@ -708,19 +707,19 @@ async def accept_offer(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
-# --- ОТКЛОНИТЬ (удаляет оба сообщения оффера) ---
+# --- ОТКЛОНИТЬ (удаляет сообщение оффера) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
 
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT status, chat_id, message_id, preview_message_id FROM offers WHERE id = ?", (offer_id,))
+        cursor = await db.execute("SELECT status, chat_id, message_id FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         if not row:
             await callback.answer("❌ Оффер не найден.", show_alert=True)
             return
 
-        status, chat_id, message_id, preview_message_id = row
+        status, chat_id, message_id = row
         if status != "pending":
             await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
             return
@@ -734,8 +733,8 @@ async def decline_offer(callback: CallbackQuery):
     try:
         if chat_id and message_id:
             await bot.delete_message(chat_id=chat_id, message_id=message_id)
-        if chat_id and preview_message_id:
-            await bot.delete_message(chat_id=chat_id, message_id=preview_message_id)
+        else:
+            await callback.message.delete()
     except Exception as e:
         logging.warning(f"Не удалось удалить сообщение оффера: {e}")
         try:
