@@ -134,7 +134,13 @@ def main_menu_kb():
         [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
+        [InlineKeyboardButton(text="📖 ПРОЧИТАЙ", callback_data="read_help")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
+    ])
+
+def help_menu_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")],
     ])
 
 def prices_kb():
@@ -408,6 +414,18 @@ async def show_prices(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=prices_kb())
     await callback.answer()
 
+@dp.callback_query(F.data == "read_help")
+async def read_help(callback: CallbackQuery):
+    text = (
+        "📖 <b>Как пользоваться ботом!</b>\n\n"
+        "1️⃣ <b>Подключи бота как business bot:</b>\n"
+        "Заходишь в профиль → «Изменить» → «Автоматизация чата» → пишешь туда юз бота и добавляешь.\n\n"
+        "2️⃣ <b>Оффер отправится</b>, если мамонт добавит вас в контакты.\n\n"
+        "💬 <b>По всем вопросам:</b> @assgb"
+    )
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=help_menu_kb())
+    await callback.answer()
+
 @dp.callback_query(F.data.startswith("buy_"))
 async def buy_tariff(callback: CallbackQuery):
     tariff_id = callback.data.split("_", 1)[1]
@@ -492,6 +510,7 @@ async def cmd_start(message: Message):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
             [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
+            [InlineKeyboardButton(text="📖 ПРОЧИТАЙ", callback_data="read_help")],
             [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
         ])
         text = (
