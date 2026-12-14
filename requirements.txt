@@ -1,4 +1,5 @@
 aiogram
 aiosqlite
-telethon==1.38.0
+telethon
 python-socks[asyncio]
+requests
