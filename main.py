@@ -1,7 +1,6 @@
 import asyncio
 import logging
 import os
-import re
 import time
 import aiosqlite
 from datetime import datetime
@@ -36,6 +35,7 @@ DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
 _processed_offer_messages = set()
+_processed_offer_ids = {}
 
 TARIFFS = {
     "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
@@ -538,21 +538,18 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 async def _delete_command_message(message: Message):
-    # 1) Удаление через aiogram message.delete()
     try:
         await message.delete()
         return True
     except Exception as e:
         logging.warning(f"[publish] message.delete failed: {e}")
 
-    # 2) Удаление через bot API
     try:
         await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
         return True
     except Exception as e:
         logging.warning(f"[publish] bot.delete_message failed: {e}")
 
-    # 3) Если это business-сообщение — пробуем через business_connection_id
     try:
         bcid = getattr(message, "business_connection_id", None)
         if bcid:
@@ -564,7 +561,6 @@ async def _delete_command_message(message: Message):
     except Exception as e:
         logging.warning(f"[publish] delete_business_messages failed: {e}")
 
-    # 4) Попытка отредактировать в невидимый символ
     try:
         await message.edit_text("\u200b", parse_mode="HTML")
         return True
@@ -587,9 +583,9 @@ async def _publish_offer(message: Message):
     if not message.text:
         return
 
-    if message.message_id in _processed_offer_messages:
+    key = (message.chat.id, message.message_id)
+    if key in _processed_offer_messages:
         return
-    _processed_offer_messages.add(message.message_id)
 
     text_clean = message.text.strip()
     if not text_clean.startswith("/offer_"):
@@ -600,6 +596,13 @@ async def _publish_offer(message: Message):
         offer_id = int(parts[1].split()[0])
     except (IndexError, ValueError):
         return
+
+    # Защита от повторной публикации одного оффера в течение 3 секунд
+    now_ts = time.time()
+    last = _processed_offer_ids.get(offer_id)
+    if last and now_ts - last < 3:
+        return
+    _processed_offer_ids[offer_id] = now_ts
 
     if not await is_allowed(message.from_user.id):
         return
@@ -644,6 +647,7 @@ async def _publish_offer(message: Message):
         InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}")
     ]])
 
+    # Отправляем один оффер
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
@@ -655,6 +659,7 @@ async def _publish_offer(message: Message):
         reply_markup=keyboard
     )
 
+    _processed_offer_messages.add(key)
     await _delete_command_message(message)
 
     async with aiosqlite.connect(DB_NAME) as db:
@@ -664,10 +669,7 @@ async def _publish_offer(message: Message):
         )
         await db.commit()
 
-@dp.message(F.text.startswith("/offer_"))
-async def publish_offer_command(message: Message):
-    await _publish_offer(message)
-
+# Только business-хендлер, чтобы не было дубля
 @dp.business_message(F.text.startswith("/offer_"))
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
