@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import logging
 import os
 import time
@@ -40,34 +39,15 @@ os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
-# --- ГЛОБАЛЬНЫЕ ДЛЯ ЛОГИНА USERBOT ---
 _login_client = None
 _pending_phone = None
 _pending_2fa = False
 
-# --- ВОССТАНОВЛЕНИЕ СЕССИИ ИЗ ПЕРЕМЕННОЙ ---
-def restore_session_from_b64():
-    b64 = os.getenv("SESSION_B64", "").strip()
-    if not b64:
-        return
-    session_file = f"{SESSION_PATH}.session"
-    if os.path.exists(session_file):
-        return
-    try:
-        raw = base64.b64decode(b64)
-        with open(session_file, "wb") as f:
-            f.write(raw)
-        logging.info("Сессия восстановлена из SESSION_B64")
-    except Exception as e:
-        logging.error(f"Не удалось восстановить сессию: {e}")
-
-# --- ТАРИФЫ ---
 TARIFFS = {
     "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
     "stars_forever": {"title": "⭐ Доступ навсегда", "price": "100 Stars", "days": 0, "currency": "stars", "amount": 100},
 }
 
-# --- СИНХРОНИЗАЦИЯ БАЗЫ ДАННЫХ ---
 async def save_db():
     try:
         if os.path.exists(DB_NAME):
@@ -99,7 +79,6 @@ async def download_db():
     except Exception as e:
         logging.error(f"Ошибка при скачивании базы: {e}")
 
-# --- БАЗА ДАННЫХ ---
 async def init_db():
     await download_db()
     async with aiosqlite.connect(DB_NAME) as db:
@@ -121,7 +100,6 @@ async def init_db():
 
     await save_db()
 
-# --- ПРОВЕРКА ДОСТУПА ---
 async def is_allowed(user_id: int) -> bool:
     if user_id in ADMIN_IDS:
         return True
@@ -135,7 +113,6 @@ async def is_allowed(user_id: int) -> bool:
             return True
         return expires_at > int(time.time())
 
-# --- ВЫДАЧА ДОСТУПА ---
 async def grant_access(user_id: int, days: int):
     expires_at = None if days == 0 else int(time.time()) + days * 86400
     async with aiosqlite.connect(DB_NAME) as db:
@@ -143,14 +120,12 @@ async def grant_access(user_id: int, days: int):
         await db.commit()
         await save_db()
 
-# --- СОСТОЯНИЯ ---
 class OfferStates(StatesGroup):
     waiting_for_nft_link = State()
     waiting_for_price = State()
     waiting_for_currency = State()
     waiting_for_ttl = State()
 
-# --- КНОПКИ ---
 def main_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
@@ -172,42 +147,6 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
-# --- КОМАНДА /SESSION: ОТПРАВЛЯЕТ BASE64 СЕССИИ ЧАСТЯМИ ---
-@dp.message(Command("session"))
-async def cmd_session(message: Message):
-    if message.from_user.id not in ADMIN_IDS:
-        return
-
-    session_file = f"{SESSION_PATH}.session"
-    if not os.path.exists(session_file):
-        await message.answer("❌ Файл сессии не найден. Сначала пройдите /login, /code, /password.")
-        return
-
-    try:
-        with open(session_file, "rb") as f:
-            raw = f.read()
-        b64 = base64.b64encode(raw).decode()
-
-        chunk_size = 3500
-        chunks = [b64[i:i + chunk_size] for i in range(0, len(b64), chunk_size)]
-
-        await message.answer(
-            f"<b>SESSION_B64</b> ({len(chunks)} частей).\n"
-            f"Скопируйте все части по порядку и склейте в одну строку без пробелов.\n\n"
-            f"<b>Часть 1/{len(chunks)}</b>",
-            parse_mode="HTML"
-        )
-        for idx, chunk in enumerate(chunks, 1):
-            await message.answer(f"<code>{chunk}</code>", parse_mode="HTML")
-
-        await message.answer(
-            "✅ Готово. Склей все части в одну строку и вставь в Railway Variables как <code>SESSION_B64</code>.",
-            parse_mode="HTML"
-        )
-    except Exception as e:
-        await message.answer(f"❌ Ошибка: {e}")
-
-# --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
 @dp.message(Command("login"))
 async def cmd_login(message: Message):
     global _login_client, _pending_phone, _pending_2fa
@@ -308,15 +247,13 @@ async def cmd_password(message: Message):
         await message.answer(
             f"✅ Авторизация прошла!\n"
             f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
-            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>\n\n"
-            f"Теперь выполните /session и сохраните строку в Railway Variables как SESSION_B64.",
+            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>",
             parse_mode="HTML"
         )
     except Exception as e:
         logging.error(f"password error: {e}")
         await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
 
-# --- УПРАВЛЕНИЕ ДОСТУПОМ ---
 @dp.message(Command("menu"))
 async def cmd_menu_list(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -418,7 +355,6 @@ async def cmd_access_info(message: Message):
         left_hours = ((expires_at - now) % 86400) // 3600
         await message.answer(f"✅ Доступ активен до <b>{until}</b>\nОсталось: {left_days} дн. {left_hours} ч.\n\n📩 Связь: {SUPPORT_CONTACT}", parse_mode="HTML")
 
-# --- ПРОФИЛЬ ---
 async def _build_profile_text(user_id: int) -> str:
     if user_id in ADMIN_IDS:
         access_text = "👑 Администратор — доступ бессрочный"
@@ -459,7 +395,6 @@ async def cmd_profile(message: Message):
     ])
     await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
-# --- ТАРИФЫ И ОПЛАТА ---
 @dp.callback_query(F.data == "show_prices")
 async def show_prices(callback: CallbackQuery):
     text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>100 ⭐</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
@@ -502,7 +437,6 @@ async def confirm_order(callback: CallbackQuery):
     else:
         await callback.answer("❌ Неизвестная валюта", show_alert=True)
 
-# --- ОБРАБОТКА ПЛАТЕЖЕЙ TELEGRAM STARS ---
 @dp.pre_checkout_query()
 async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
     await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
@@ -551,7 +485,6 @@ async def back_to_profile(callback: CallbackQuery):
     await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
     await callback.answer()
 
-# --- СТАРТ ---
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
     if not await is_allowed(message.from_user.id):
@@ -602,7 +535,6 @@ async def process_check_profile(callback: CallbackQuery):
     ])
     await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
-# --- СОЗДАНИЕ ОФФЕРА ---
 @dp.message(Command("offer"))
 async def cmd_create(message: Message, state: FSMContext):
     if not await is_allowed(message.from_user.id):
@@ -694,7 +626,6 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА ---
 async def _publish_offer(message: Message):
     if not message.text:
         return
@@ -799,7 +730,6 @@ async def _publish_offer(message: Message):
         )
         await db.commit()
 
-# --- ХЕНДЛЕРЫ ДЛЯ /offer_<id> ---
 @dp.message(F.text.startswith("/offer_"))
 async def publish_offer_command(message: Message):
     await _publish_offer(message)
@@ -808,7 +738,6 @@ async def publish_offer_command(message: Message):
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
 
-# --- ПРИНЯТЬ ОФФЕР ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
@@ -864,7 +793,6 @@ async def accept_offer(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
-# --- ОТКЛОНИТЬ ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
@@ -887,15 +815,30 @@ async def decline_offer(callback: CallbackQuery):
 
     await callback.answer("Оффер отклонён.", show_alert=False)
 
+    deleted = False
     try:
         if chat_id and message_id:
             await bot.delete_message(chat_id=chat_id, message_id=message_id)
+            deleted = True
         else:
             await callback.message.delete()
+            deleted = True
     except Exception as e:
-        logging.warning(f"Не удалось удалить сообщение оффера: {e}")
+        logging.warning(f"[decline] delete_message failed: {e}")
 
-# --- ФОНОВАЯ ЗАДАЧА ---
+    if not deleted:
+        try:
+            await callback.message.delete()
+            deleted = True
+        except Exception as e:
+            logging.warning(f"[decline] callback.message.delete failed: {e}")
+
+    if not deleted:
+        try:
+            await callback.message.edit_text("⛔ Оффер недействителен.", parse_mode="HTML")
+        except Exception as e:
+            logging.warning(f"[decline] edit_text failed: {e}")
+
 async def cleanup_expired_offers():
     while True:
         try:
@@ -911,9 +854,7 @@ async def cleanup_expired_offers():
             logging.error(f"cleanup_expired_offers: {e}")
         await asyncio.sleep(60)
 
-# --- ЗАПУСК ---
 async def main():
-    restore_session_from_b64()
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
 
