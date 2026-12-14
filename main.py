@@ -726,7 +726,7 @@ async def accept_offer(callback: CallbackQuery):
         f"✅ <b>Оффер принят!</b>\n\n"
         f"🎁 Подарок: <b>{nft_name}</b>\n"
         f"💰 Цена: <b>{price_formatted} {currency_formatted}</b>\n\n"
-        f"<b>Чтобы вас не обманули, следуйте инструкции 🙏</b>"
+        f"🛡 <b>Чтобы вас не обманули, следуйте инструкции</b>"
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -742,7 +742,7 @@ async def instruction_offer(callback: CallbackQuery):
     instructions = (
         "1. Нажимайте на кнопку ниже.\n"
         "2. Выбирайте «три точки» → «Отправить подарок».\n"
-        "3. Выберите нужный NFT и ответьте.\n\n"
+        "3. Выберите нужный NFT и отправьте.\n\n"
         "⭐ Звёзды зачисляются автоматически."
     )
     await callback.answer(instructions, show_alert=True)
