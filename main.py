@@ -647,14 +647,9 @@ async def _publish_offer(message: Message):
     timer_str = f"⏳ {left_min // 60} ч. {left_min % 60} мин." if left_min >= 60 else f"⏳ {left_min} мин."
 
     offer_text = (
-        f"<b>Пользователь\n"
-        f"{creator_name}\n"
-        f"предлагает Вам\n"
-        f"{price_formatted} {currency_formatted}\n"
-        f"за коллекционный\n"
-        f"предмет\n"
-        f"{nft_name}.</b>\n\n"
-        f"{timer_str}"
+        f"<b>Пользователь {creator_name} предлагает Вам "
+        f"{price_formatted} {currency_formatted} за коллекционный предмет "
+        f"{nft_name}.</b>\n\n{timer_str}"
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
