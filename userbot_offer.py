@@ -68,18 +68,22 @@ async def handler_offer(event):
         pass
 
 async def main():
-    # Если сессии нет — ждём, пока main.py создаст её через /login
+    # Ждём появления файла сессии
     while not os.path.exists(SESSION_FILE):
         logging.warning("Сессия не найдена. Жду, пока main.py создаст её через /login...")
-        await asyncio.sleep(10)
+        await asyncio.sleep(5)
 
-    await client.connect()
-
-    if not await client.is_user_authorized():
-        logging.warning("Сессия есть, но не авторизована. Жду /login в боте...")
-        await asyncio.sleep(10)
-        await main()  # перезапуск ожидания
+    # Подключаемся один раз
+    try:
+        await client.connect()
+    except Exception as e:
+        logging.error(f"Ошибка подключения: {e}")
         return
+
+    # Ждём, пока сессия станет авторизованной (после /login + /code + /password)
+    while not await client.is_user_authorized():
+        logging.warning("Сессия есть, но не авторизована. Жду /login в боте...")
+        await asyncio.sleep(5)
 
     me = await client.get_me()
     logging.info(f"Userbot запущен: {me.username or me.first_name} ({me.id})")
