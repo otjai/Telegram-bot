@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 import aiosqlite
 from datetime import datetime
@@ -14,8 +15,9 @@ from aiogram.types import (
     LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
     PreCheckoutQuery
 )
-from telethon import TelegramClient
+from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
+from telethon.tl import functions, types
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -39,9 +41,11 @@ os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
+# --- ГЛОБАЛЬНЫЕ ДЛЯ ЛОГИНА USERBOT ---
 _login_client = None
 _pending_phone = None
 _pending_2fa = False
+ub_client = None
 
 TARIFFS = {
     "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
@@ -147,6 +151,76 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
+# --- TELETHON USERBOT ВНУТРИ ТОГО ЖЕ ПРОЦЕССА ---
+async def start_userbot():
+    global ub_client
+    if not API_ID or not API_HASH:
+        logging.warning("API_ID / API_HASH не заданы — userbot не запущен.")
+        return
+
+    ub_client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
+
+    @ub_client.on(events.NewMessage(pattern=r'^/offer_(\d+)$'))
+    async def handler_offer(event):
+        offer_id = int(event.pattern_match.group(1))
+
+        async with aiosqlite.connect(DB_NAME) as db:
+            cur = await db.execute(
+                "SELECT nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
+                (offer_id,)
+            )
+            row = await cur.fetchone()
+
+        if not row:
+            logging.warning(f"[UB] Оффер {offer_id} не найден")
+            return
+
+        nft_link, nft_name, price, currency, status = row
+        if status != "pending":
+            logging.warning(f"[UB] Оффер {offer_id} неактивен ({status})")
+            return
+
+        # Ищем метод Gift Offer в текущей версии Telethon
+        method = None
+        for name in dir(functions.messages):
+            if "Gift" in name and ("Offer" in name or "Send" in name):
+                method = getattr(functions.messages, name)
+                logging.info(f"[UB] Найден метод: {name}")
+                break
+
+        if method is None:
+            logging.warning("[UB] В текущей версии Telethon нет метода для Gift Offer.")
+            await ub_client.send_message(
+                event.chat_id,
+                f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+            )
+        else:
+            try:
+                # Заготовка: вызов метода будет уточнён по имени из лога
+                await ub_client.send_message(
+                    event.chat_id,
+                    f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+                )
+            except Exception as e:
+                logging.error(f"[UB] Ошибка вызова {method.__name__}: {e}")
+
+        try:
+            await event.delete()
+        except Exception:
+            pass
+
+    try:
+        await ub_client.connect()
+        if await ub_client.is_user_authorized():
+            me = await ub_client.get_me()
+            logging.info(f"Userbot запущен: {me.username or me.first_name} ({me.id})")
+            asyncio.create_task(ub_client.run_until_disconnected())
+        else:
+            logging.warning("Сессия не авторизована. Userbot не запущен. Пройди /login.")
+    except Exception as e:
+        logging.error(f"Ошибка запуска userbot: {e}")
+
+# --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
 @dp.message(Command("login"))
 async def cmd_login(message: Message):
     global _login_client, _pending_phone, _pending_2fa
@@ -205,10 +279,10 @@ async def cmd_code(message: Message):
         _pending_2fa = False
         await message.answer(
             f"✅ Авторизация прошла!\n"
-            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
-            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>",
+            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)",
             parse_mode="HTML"
         )
+        await start_userbot()
     except SessionPasswordNeededError:
         _pending_2fa = True
         await message.answer(
@@ -246,10 +320,10 @@ async def cmd_password(message: Message):
         _pending_2fa = False
         await message.answer(
             f"✅ Авторизация прошла!\n"
-            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
-            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>",
+            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)",
             parse_mode="HTML"
         )
+        await start_userbot()
     except Exception as e:
         logging.error(f"password error: {e}")
         await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
@@ -626,23 +700,17 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- УДАЛЕНИЕ КОМАНДЫ /offer_XX С НЕСКОЛЬКИМИ ПОПЫТКАМИ ---
 async def _delete_command_message(message: Message):
-    # 1) прямое удаление
     try:
         await message.delete()
         return True
     except Exception as e:
         logging.warning(f"[publish] delete command message failed: {e}")
-
-    # 2) удаление через bot.delete_message
     try:
         await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
         return True
     except Exception as e:
         logging.warning(f"[publish] bot.delete_message command failed: {e}")
-
-    # 3) если удалить нельзя — хотя бы затираем текст команды
     try:
         await message.edit_text("…", parse_mode="HTML")
     except Exception as e:
@@ -730,7 +798,6 @@ async def _publish_offer(message: Message):
         ]
     ])
 
-    # Сначала публикуем карточку, потом пытаемся удалить команду
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
@@ -742,7 +809,6 @@ async def _publish_offer(message: Message):
         reply_markup=keyboard
     )
 
-    # Удаляем сообщение команды
     await _delete_command_message(message)
 
     async with aiosqlite.connect(DB_NAME) as db:
@@ -878,6 +944,7 @@ async def cleanup_expired_offers():
 
 async def main():
     await init_db()
+    await start_userbot()
     asyncio.create_task(cleanup_expired_offers())
 
     user_commands = [
