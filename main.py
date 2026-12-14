@@ -816,29 +816,17 @@ async def accept_offer(callback: CallbackQuery):
         await db.commit()
         await save_db()
 
-    creator_username = None
-    try:
-        creator_chat = await bot.get_chat(creator_id)
-        creator_username = creator_chat.username
-    except Exception:
-        pass
-
-    if creator_username:
-        clean_username = creator_username.lstrip('@')
-        profile_url = f"https://t.me/{clean_username}"
-        profile_hint = f"@{clean_username}"
-    else:
-        profile_url = f"tg://user?id={creator_id}"
-        profile_hint = f"ID {creator_id}"
-
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
+
+    # Нативная ссылка на профиль по ID — открывает профиль в Telegram
+    profile_url = f"tg://user?id={creator_id}"
 
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
         f"🎁 Подарок: <b>{nft_name}</b>\n"
         f"💰 Цена: <b>{price_formatted} {currency_formatted}</b>\n\n"
-        f"👇 Нажмите кнопку ниже, чтобы открыть профиль <b>{profile_hint}</b>.\n"
+        f"👇 Нажмите кнопку ниже, чтобы открыть профиль <b>ID {creator_id}</b>.\n"
         f"В профиле нажмите <b>«Отправить подарок»</b> и выберите нужный NFT."
     )
 
