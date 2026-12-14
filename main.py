@@ -46,6 +46,8 @@ _pending_phone = None
 _pending_2fa = False
 ub_client = None
 
+_processed_offer_messages = set()
+
 TARIFFS = {
     "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
     "stars_forever": {"title": "⭐ Доступ навсегда", "price": "100 Stars", "days": 0, "currency": "stars", "amount": 100},
@@ -119,7 +121,11 @@ async def is_allowed(user_id: int) -> bool:
 async def grant_access(user_id: int, days: int):
     expires_at = None if days == 0 else int(time.time()) + days * 86400
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at", (user_id, expires_at))
+        await db.execute(
+            "INSERT INTO allowed_users (user_id, expires_at) VALUES (?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET expires_at = excluded.expires_at",
+            (user_id, expires_at)
+        )
         await db.commit()
         await save_db()
 
@@ -166,12 +172,18 @@ async def start_userbot():
     async def handler_offer(event):
         offer_id = int(event.pattern_match.group(1))
         async with aiosqlite.connect(DB_NAME) as db:
-            cur = await db.execute("SELECT nft_link, nft_name, price, currency, status FROM offers WHERE id = ?", (offer_id,))
+            cur = await db.execute(
+                "SELECT nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
+                (offer_id,)
+            )
             row = await cur.fetchone()
         if not row or row[4] != "pending":
             return
         nft_link, nft_name, price, currency, status = row
-        await ub_client.send_message(event.chat_id, f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}")
+        await ub_client.send_message(
+            event.chat_id,
+            f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+        )
         try:
             await event.delete()
         except Exception:
@@ -477,11 +489,17 @@ async def process_successful_payment(message: Message):
     t = TARIFFS[tariff_id]
     now_ts = int(time.time())
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'paid', ?)", (user_id, tariff_id, t["amount"], "stars", now_ts))
+        await db.execute(
+            "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'paid', ?)",
+            (user_id, tariff_id, t["amount"], "stars", now_ts)
+        )
         await db.commit()
     await grant_access(user_id, t["days"])
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
+        await db.execute(
+            "UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'",
+            (user_id, tariff_id)
+        )
         await db.commit()
         await save_db()
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
@@ -596,7 +614,10 @@ async def process_price(message: Message, state: FSMContext):
         await message.answer("❌ Ошибка! Введите положительную цену числом (например, 676):")
         return
     await state.update_data(price=price)
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Stars ⭐", callback_data="curr_stars"), InlineKeyboardButton(text="Gram 💎", callback_data="curr_gram")]])
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Stars ⭐", callback_data="curr_stars"),
+        InlineKeyboardButton(text="Gram 💎", callback_data="curr_gram")
+    ]])
     await message.answer("💱 Шаг 3 из 4. Выберите валюту, в которой будет оплачен оффер:", reply_markup=keyboard)
     await state.set_state(OfferStates.waiting_for_currency)
 
@@ -645,71 +666,125 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 async def _delete_command_message(message: Message):
+    # 1) Попытка удалить как есть
     try:
         await message.delete()
         return True
     except Exception as e:
-        logging.warning(f"[publish] delete failed: {e}")
+        logging.warning(f"[publish] message.delete failed: {e}")
+
+    # 2) Попытка удалить через bot API (chat_id + message_id)
     try:
         await bot.delete_message(chat_id=message.chat.id, message_id=message.message_id)
         return True
     except Exception as e:
         logging.warning(f"[publish] bot.delete_message failed: {e}")
+
+    # 3) Если удалить нельзя — стираем текст команды, чтобы не было видно
     try:
         await message.edit_text("\u200b", parse_mode="HTML")
+        return True
     except Exception as e:
-        logging.warning(f"[publish] edit failed: {e}")
+        logging.warning(f"[publish] edit_text failed: {e}")
+
+    # 4) Последний вариант — отредактировать через bot API
+    try:
+        await bot.edit_message_text(
+            chat_id=message.chat.id,
+            message_id=message.message_id,
+            text="\u200b"
+        )
+        return True
+    except Exception as e:
+        logging.warning(f"[publish] bot.edit_message_text failed: {e}")
+
     return False
 
 async def _publish_offer(message: Message):
     if not message.text:
         return
+
+    # Дедупликация: одно и то же сообщение не обрабатываем дважды
+    if message.message_id in _processed_offer_messages:
+        return
+    _processed_offer_messages.add(message.message_id)
+
     text_clean = message.text.strip()
     if not text_clean.startswith("/offer_"):
         return
+
     parts = text_clean.split("_")
     try:
         offer_id = int(parts[1].split()[0])
     except (IndexError, ValueError):
         return
+
     if not await is_allowed(message.from_user.id):
         return
+
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT nft_link, nft_name, price, currency, status, creator_id, expires_at FROM offers WHERE id = ?", (offer_id,))
+        cursor = await db.execute(
+            "SELECT nft_link, nft_name, price, currency, status, creator_id, expires_at FROM offers WHERE id = ?",
+            (offer_id,)
+        )
         row = await cursor.fetchone()
     if not row:
         return
+
     nft_link, nft_name, price, currency, status, creator_id, expires_at = row
     now = int(time.time())
     if status != "pending" or (expires_at and expires_at <= now):
         return
     if creator_id != message.from_user.id and message.from_user.id not in ADMIN_IDS:
         return
+
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
+
     creator_name = "Пользователь"
     try:
         creator = await bot.get_chat(creator_id)
         creator_name = f"@{creator.username}" if creator.username else (creator.first_name or creator_name)
     except Exception:
         pass
+
     left_min = max(0, (expires_at - now) // 60) if expires_at else 0
-    timer_str = f"Предложение действует еще {left_min // 60} ч. {left_min % 60} мин." if left_min >= 60 else f"Предложение действует еще {left_min} мин."
-    hidden_link = f"<a href='{nft_link}'>\u200b</a>"
-    offer_text = f"{hidden_link}<b>Пользователь {creator_name} предлагает Вам {price_formatted}{currency_formatted}</b> за коллекционный предмет <b>{nft_name}</b>.\n\n{timer_str}"
+    if left_min >= 60:
+        timer_str = f"⏳ {left_min // 60} ч. {left_min % 60} мин."
+    else:
+        timer_str = f"⏳ {left_min} мин."
+
+    offer_text = (
+        f"<b>Пользователь {creator_name} предлагает Вам "
+        f"{price_formatted} {currency_formatted}</b> за коллекционный предмет "
+        f"<b>{nft_name}</b>.\n\n{timer_str}"
+    )
+
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"),
         InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}")
     ]])
+
+    # Один оффер, компактное превью (уже)
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
-        link_preview_options=LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=True),
+        link_preview_options=LinkPreviewOptions(
+            url=nft_link,
+            prefer_small_media=True,
+            show_above_text=True
+        ),
         reply_markup=keyboard
     )
+
+    # Удаляем/стираем команду
     await _delete_command_message(message)
+
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("UPDATE offers SET chat_id = ?, message_id = ? WHERE id = ?", (sent.chat.id, sent.message_id, offer_id))
+        await db.execute(
+            "UPDATE offers SET chat_id = ?, message_id = ? WHERE id = ?",
+            (sent.chat.id, sent.message_id, offer_id)
+        )
         await db.commit()
 
 @dp.message(F.text.startswith("/offer_"))
@@ -724,7 +799,10 @@ async def publish_offer_command_business(message: Message):
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT creator_id, nft_link, nft_name, price, currency, status FROM offers WHERE id = ?", (offer_id,))
+        cursor = await db.execute(
+            "SELECT creator_id, nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
+            (offer_id,)
+        )
         row = await cursor.fetchone()
         if not row:
             await callback.answer("❌ Оффер не найден.", show_alert=True)
@@ -810,10 +888,16 @@ async def cleanup_expired_offers():
         try:
             now_ts = int(time.time())
             async with aiosqlite.connect(DB_NAME) as db:
-                cursor = await db.execute("SELECT COUNT(*) FROM offers WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?", (now_ts,))
+                cursor = await db.execute(
+                    "SELECT COUNT(*) FROM offers WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                    (now_ts,)
+                )
                 count = (await cursor.fetchone())[0]
                 if count > 0:
-                    await db.execute("UPDATE offers SET status = 'expired' WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?", (now_ts,))
+                    await db.execute(
+                        "UPDATE offers SET status = 'expired' WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= ?",
+                        (now_ts,)
+                    )
                     await db.commit()
             await save_db()
         except Exception as e:
