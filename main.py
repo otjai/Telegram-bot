@@ -523,7 +523,7 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА (одно сообщение: NFT сверху, текст снизу) ---
+# --- ЛОГИКА ПУБЛИКАЦИИ ОФФЕРА (одно сообщение, без видимой ссылки) ---
 async def _publish_offer(message: Message):
     if not message.text:
         return
@@ -590,9 +590,11 @@ async def _publish_offer(message: Message):
     else:
         timer_str = f"Предложение действует еще {left_min} мин."
 
-    # Одно сообщение: ссылка-превью сверху, текст оффера снизу
+    # Ссылка спрятана: якорь с невидимым символом (zero-width space),
+    # чтобы Telegram подтянул превью, но сама ссылка не светилась.
+    hidden_link = f"<a href='{nft_link}'>\u200b</a>"
     offer_text = (
-        f"<a href='{nft_link}'>https://t.me/nft/{nft_name}</a>\n\n"
+        f"{hidden_link}"
         f"<b>Пользователь {creator_name} предлагает Вам {price_str}</b> "
         f"за коллекционный предмет <b>{nft_name}</b>.\n\n"
         f"{timer_str}"
@@ -602,8 +604,7 @@ async def _publish_offer(message: Message):
         [
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"),
             InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}")
-        ],
-        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
+        ]
     ])
 
     try:
@@ -637,18 +638,6 @@ async def publish_offer_command(message: Message):
 @dp.business_message(F.text.startswith("/offer_"))
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
-
-# --- ИНСТРУКЦИЯ ---
-@dp.callback_query(F.data.startswith("instruction_"))
-async def instruction_offer(callback: CallbackQuery):
-    instructions = (
-        "📖 Инструкция:\n\n"
-        "1. Жмите «Принять».\n"
-        "2. Откроется профиль создателя оффера.\n"
-        "3. Нажмите «Отправить подарок» и отправьте нужный NFT.\n\n"
-        "✅ После отправки подарка оффер считается выполненным."
-    )
-    await callback.answer(text=instructions, show_alert=True)
 
 # --- ПРИНЯТЬ ОФФЕР ---
 @dp.callback_query(F.data.startswith("accept_"))
@@ -701,13 +690,12 @@ async def accept_offer(callback: CallbackQuery):
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎁 Открыть профиль и отправить подарок", url=profile_url)],
-        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")],
     ])
 
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
-# --- ОТКЛОНИТЬ (удаляет сообщение оффера) ---
+# --- ОТКЛОНИТЬ (просто удаляет сообщение, без текста) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
@@ -728,7 +716,7 @@ async def decline_offer(callback: CallbackQuery):
         await db.commit()
         await save_db()
 
-    await callback.answer("Вы отклонили оффер.", show_alert=False)
+    await callback.answer("Оффер отклонён.", show_alert=False)
 
     try:
         if chat_id and message_id:
@@ -737,10 +725,6 @@ async def decline_offer(callback: CallbackQuery):
             await callback.message.delete()
     except Exception as e:
         logging.warning(f"Не удалось удалить сообщение оффера: {e}")
-        try:
-            await callback.message.edit_text("❌ <b>Оффер отклонён</b>\n\nЭтот оффер больше недействителен.", parse_mode="HTML")
-        except Exception:
-            pass
 
 # --- ФОНОВАЯ ЗАДАЧА ---
 async def cleanup_expired_offers():
