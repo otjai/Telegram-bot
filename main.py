@@ -41,7 +41,6 @@ os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
-# --- ГЛОБАЛЬНЫЕ ДЛЯ ЛОГИНА USERBOT ---
 _login_client = None
 _pending_phone = None
 _pending_2fa = False
@@ -151,7 +150,6 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
-# --- TELETHON USERBOT ВНУТРИ ТОГО ЖЕ ПРОЦЕССА ---
 async def start_userbot():
     global ub_client
     if not API_ID or not API_HASH:
@@ -180,7 +178,6 @@ async def start_userbot():
             logging.warning(f"[UB] Оффер {offer_id} неактивен ({status})")
             return
 
-        # Ищем метод Gift Offer в текущей версии Telethon
         method = None
         for name in dir(functions.messages):
             if "Gift" in name and ("Offer" in name or "Send" in name):
@@ -196,7 +193,6 @@ async def start_userbot():
             )
         else:
             try:
-                # Заготовка: вызов метода будет уточнён по имени из лога
                 await ub_client.send_message(
                     event.chat_id,
                     f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
@@ -220,23 +216,18 @@ async def start_userbot():
     except Exception as e:
         logging.error(f"Ошибка запуска userbot: {e}")
 
-# --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
 @dp.message(Command("login"))
 async def cmd_login(message: Message):
     global _login_client, _pending_phone, _pending_2fa
-
     if message.from_user.id not in ADMIN_IDS:
         return
-
     if not API_ID or not API_HASH:
         await message.answer("❌ API_ID или API_HASH не заданы в переменных Railway.")
         return
-
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("❌ Формат: <code>/login +79001234567</code>", parse_mode="HTML")
         return
-
     phone = parts[1].strip().replace(" ", "")
     try:
         _login_client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
@@ -244,11 +235,7 @@ async def cmd_login(message: Message):
         await _login_client.send_code_request(phone)
         _pending_phone = phone
         _pending_2fa = False
-        await message.answer(
-            f"✅ Код отправлен на <code>{phone}</code>.\n\n"
-            f"Введите: <code>/code 12345</code>",
-            parse_mode="HTML"
-        )
+        await message.answer(f"✅ Код отправлен на <code>{phone}</code>.\n\nВведите: <code>/code 12345</code>", parse_mode="HTML")
     except Exception as e:
         logging.error(f"login error: {e}")
         await message.answer(f"❌ Ошибка при отправке кода: <code>{e}</code>", parse_mode="HTML")
@@ -256,19 +243,15 @@ async def cmd_login(message: Message):
 @dp.message(Command("code"))
 async def cmd_code(message: Message):
     global _login_client, _pending_phone, _pending_2fa
-
     if message.from_user.id not in ADMIN_IDS:
         return
-
     if _login_client is None:
         await message.answer("❌ Сначала выполните /login <номер>")
         return
-
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("❌ Формат: <code>/code 12345</code>", parse_mode="HTML")
         return
-
     code = parts[1].strip()
     try:
         await _login_client.sign_in(phone=_pending_phone, code=code)
@@ -277,19 +260,11 @@ async def cmd_code(message: Message):
         _login_client = None
         _pending_phone = None
         _pending_2fa = False
-        await message.answer(
-            f"✅ Авторизация прошла!\n"
-            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)",
-            parse_mode="HTML"
-        )
+        await message.answer(f"✅ Авторизация прошла!\nАккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)", parse_mode="HTML")
         await start_userbot()
     except SessionPasswordNeededError:
         _pending_2fa = True
-        await message.answer(
-            "🔐 На аккаунте включён 2FA (облачный пароль).\n\n"
-            "Введите: <code>/password ТВОЙ_ПАРОЛЬ</code>",
-            parse_mode="HTML"
-        )
+        await message.answer("🔐 На аккаунте включён 2FA.\n\nВведите: <code>/password ТВОЙ_ПАРОЛЬ</code>", parse_mode="HTML")
     except Exception as e:
         logging.error(f"code error: {e}")
         await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
@@ -297,19 +272,15 @@ async def cmd_code(message: Message):
 @dp.message(Command("password"))
 async def cmd_password(message: Message):
     global _login_client, _pending_phone, _pending_2fa
-
     if message.from_user.id not in ADMIN_IDS:
         return
-
     if _login_client is None or not _pending_2fa:
         await message.answer("❌ Сначала выполните /login и /code")
         return
-
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("❌ Формат: <code>/password 123456</code>", parse_mode="HTML")
         return
-
     password = parts[1].strip()
     try:
         await _login_client.sign_in(password=password)
@@ -318,11 +289,7 @@ async def cmd_password(message: Message):
         _login_client = None
         _pending_phone = None
         _pending_2fa = False
-        await message.answer(
-            f"✅ Авторизация прошла!\n"
-            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)",
-            parse_mode="HTML"
-        )
+        await message.answer(f"✅ Авторизация прошла!\nАккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)", parse_mode="HTML")
         await start_userbot()
     except Exception as e:
         logging.error(f"password error: {e}")
@@ -857,8 +824,9 @@ async def accept_offer(callback: CallbackQuery):
         pass
 
     if creator_username:
-        profile_url = f"https://t.me/{creator_username}"
-        profile_hint = f"@{creator_username}"
+        clean_username = creator_username.lstrip('@')
+        profile_url = f"https://t.me/{clean_username}"
+        profile_hint = f"@{clean_username}"
     else:
         profile_url = f"tg://user?id={creator_id}"
         profile_hint = f"ID {creator_id}"
@@ -875,7 +843,7 @@ async def accept_offer(callback: CallbackQuery):
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Открыть профиль и отправить подарок", url=profile_url)],
+        [InlineKeyboardButton(text="🎁 Выберите подарок", url=profile_url)],
     ])
 
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
