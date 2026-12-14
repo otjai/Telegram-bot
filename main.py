@@ -14,12 +14,16 @@ from aiogram.types import (
     LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
     PreCheckoutQuery
 )
+from telethon import TelegramClient
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+API_ID = int(os.getenv("API_ID", "0"))
+API_HASH = os.getenv("API_HASH", "")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
+SESSION_PATH = os.getenv("SESSION_PATH", "/data/offer_session")
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -33,6 +37,10 @@ dp = Dispatcher()
 os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
+
+# --- ГЛОБАЛЬНЫЕ ДЛЯ ЛОГИНА USERBOT ---
+_login_client = None
+_pending_phone = None
 
 # --- ТАРИФЫ ---
 TARIFFS = {
@@ -144,6 +152,71 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="✅ Оплатить", callback_data=f"confirm_{tariff_id}")],
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
+
+# --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
+@dp.message(Command("login"))
+async def cmd_login(message: Message):
+    global _login_client, _pending_phone
+
+    if message.from_user.id not in ADMIN_IDS:
+        return
+
+    if not API_ID or not API_HASH:
+        await message.answer("❌ API_ID или API_HASH не заданы в переменных Railway.")
+        return
+
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("❌ Формат: <code>/login +79001234567</code>", parse_mode="HTML")
+        return
+
+    phone = parts[1].strip()
+    try:
+        _login_client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
+        await _login_client.connect()
+        await _login_client.send_code_request(phone)
+        _pending_phone = phone
+        await message.answer(
+            f"✅ Код отправлен на <code>{phone}</code>.\n\n"
+            f"Введите: <code>/code 12345</code>",
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        logging.error(f"login error: {e}")
+        await message.answer(f"❌ Ошибка при отправке кода: <code>{e}</code>", parse_mode="HTML")
+
+@dp.message(Command("code"))
+async def cmd_code(message: Message):
+    global _login_client, _pending_phone
+
+    if message.from_user.id not in ADMIN_IDS:
+        return
+
+    if _login_client is None:
+        await message.answer("❌ Сначала выполните /login <номер>")
+        return
+
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("❌ Формат: <code>/code 12345</code>", parse_mode="HTML")
+        return
+
+    code = parts[1].strip()
+    try:
+        await _login_client.sign_in(phone=_pending_phone, code=code)
+        me = await _login_client.get_me()
+        await _login_client.disconnect()
+        _login_client = None
+        _pending_phone = None
+        await message.answer(
+            f"✅ Авторизация прошла!\n"
+            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)\n"
+            f"Сессия сохранена: <code>{SESSION_PATH}.session</code>",
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        logging.error(f"code error: {e}")
+        await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
 
 # --- УПРАВЛЕНИЕ ДОСТУПОМ ---
 @dp.message(Command("menu"))
@@ -590,8 +663,6 @@ async def _publish_offer(message: Message):
     else:
         timer_str = f"Предложение действует еще {left_min} мин."
 
-    # Ссылка спрятана: якорь с невидимым символом (zero-width space),
-    # чтобы Telegram подтянул превью, но сама ссылка не светилась.
     hidden_link = f"<a href='{nft_link}'>\u200b</a>"
     offer_text = (
         f"{hidden_link}"
@@ -695,7 +766,7 @@ async def accept_offer(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
-# --- ОТКЛОНИТЬ (просто удаляет сообщение, без текста) ---
+# --- ОТКЛОНИТЬ (просто удаляет сообщение) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
