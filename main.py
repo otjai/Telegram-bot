@@ -5,7 +5,7 @@ import time
 import aiosqlite
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command, CommandObject
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
@@ -76,12 +76,11 @@ async def download_db():
 async def init_db():
     await download_db()
     async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER, chat_id INTEGER, message_id INTEGER)")
+        await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER, chat_id INTEGER, message_id INTEGER, preview_message_id INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
         await db.commit()
 
-    # На случай старой базы без новых колонок
     async with aiosqlite.connect(DB_NAME) as db:
         cur = await db.execute("PRAGMA table_info(offers)")
         cols = [r[1] for r in await cur.fetchall()]
@@ -89,6 +88,8 @@ async def init_db():
             await db.execute("ALTER TABLE offers ADD COLUMN chat_id INTEGER")
         if "message_id" not in cols:
             await db.execute("ALTER TABLE offers ADD COLUMN message_id INTEGER")
+        if "preview_message_id" not in cols:
+            await db.execute("ALTER TABLE offers ADD COLUMN preview_message_id INTEGER")
         await db.commit()
 
     await save_db()
@@ -522,18 +523,28 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     )
     await callback.answer()
 
-# --- КОМАНДА /offer_<id>: БОТ САМ ПУБЛИКУЕТ КАРТОЧКУ ОФФЕРА ---
-@dp.message(F.text.regexp(r"^/offer_(\d+)$"))
-async def publish_offer_command(message: Message, command: CommandObject):
-    if not await is_allowed(message.from_user.id):
-        await message.answer("❌ Доступ закрыт.")
+# --- КОМАНДА /offer_<id>: БОТ САМ ПУБЛИКУЕТ ОФФЕР ---
+@dp.message(F.text.startswith("/offer_"))
+async def publish_offer_command(message: Message):
+    if not message.text:
         return
 
-    m = message.text.strip().split("_")
+    text_clean = message.text.strip()
+    if not text_clean.startswith("/offer_"):
+        return
+
+    parts = text_clean.split("_")
+    if len(parts) < 2:
+        return
+
     try:
-        offer_id = int(m[1])
+        offer_id = int(parts[1].split()[0])
     except (IndexError, ValueError):
         await message.answer("❌ Неверный формат команды.")
+        return
+
+    if not await is_allowed(message.from_user.id):
+        await message.answer("❌ Доступ закрыт.")
         return
 
     async with aiosqlite.connect(DB_NAME) as db:
@@ -578,13 +589,24 @@ async def publish_offer_command(message: Message, command: CommandObject):
     else:
         timer_str = f"Предложение действует еще {left_min} мин."
 
-    offer_text = (
-        f"🎁 <b>Пользователь {creator_name} предлагает Вам {price_str}</b> "
-        f"за коллекционный предмет <a href='{nft_link}'>{nft_name}</a>.\n\n"
-        f"{timer_str}"
+    # 1. Сначала карточка NFT (превью сверху)
+    preview_text = f"https://t.me/nft/{nft_name}"
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    preview_msg = await message.answer(
+        preview_text,
+        link_preview_options=LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
     )
 
-    link_preview_options = LinkPreviewOptions(url=nft_link, prefer_large_media=True, show_above_text=False)
+    # 2. Потом текст оффера с кнопками
+    offer_text = (
+        f"<b>Пользователь {creator_name} предлагает Вам {price_str}</b> "
+        f"за коллекционный предмет <b>{nft_name}</b>.\n\n"
+        f"{timer_str}"
+    )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -594,22 +616,16 @@ async def publish_offer_command(message: Message, command: CommandObject):
         [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")]
     ])
 
-    try:
-        await message.delete()
-    except Exception:
-        pass
-
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
-        link_preview_options=link_preview_options,
         reply_markup=keyboard
     )
 
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute(
-            "UPDATE offers SET chat_id = ?, message_id = ? WHERE id = ?",
-            (sent.chat.id, sent.message_id, offer_id)
+            "UPDATE offers SET chat_id = ?, message_id = ?, preview_message_id = ? WHERE id = ?",
+            (sent.chat.id, sent.message_id, preview_msg.message_id, offer_id)
         )
         await db.commit()
 
@@ -625,7 +641,7 @@ async def instruction_offer(callback: CallbackQuery):
     )
     await callback.answer(text=instructions, show_alert=True)
 
-# --- ПРИНЯТЬ ОФФЕР (открывает профиль создателя для отправки подарка) ---
+# --- ПРИНЯТЬ ОФФЕР ---
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
@@ -682,19 +698,19 @@ async def accept_offer(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
-# --- ОТКЛОНИТЬ (удаляет сообщение оффера) ---
+# --- ОТКЛОНИТЬ (удаляет оба сообщения оффера) ---
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
 
     async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT status, chat_id, message_id FROM offers WHERE id = ?", (offer_id,))
+        cursor = await db.execute("SELECT status, chat_id, message_id, preview_message_id FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         if not row:
             await callback.answer("❌ Оффер не найден.", show_alert=True)
             return
 
-        status, chat_id, message_id = row
+        status, chat_id, message_id, preview_message_id = row
         if status != "pending":
             await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
             return
@@ -708,8 +724,8 @@ async def decline_offer(callback: CallbackQuery):
     try:
         if chat_id and message_id:
             await bot.delete_message(chat_id=chat_id, message_id=message_id)
-        else:
-            await callback.message.delete()
+        if chat_id and preview_message_id:
+            await bot.delete_message(chat_id=chat_id, message_id=preview_message_id)
     except Exception as e:
         logging.warning(f"Не удалось удалить сообщение оффера: {e}")
         try:
