@@ -172,7 +172,7 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
-# --- КОМАНДА /SESSION: ОТПРАВЛЯЕТ BASE64 СЕССИИ В ЧАТ ---
+# --- КОМАНДА /SESSION: ОТПРАВЛЯЕТ BASE64 СЕССИИ ЧАСТЯМИ ---
 @dp.message(Command("session"))
 async def cmd_session(message: Message):
     if message.from_user.id not in ADMIN_IDS:
@@ -187,9 +187,21 @@ async def cmd_session(message: Message):
         with open(session_file, "rb") as f:
             raw = f.read()
         b64 = base64.b64encode(raw).decode()
+
+        chunk_size = 3500
+        chunks = [b64[i:i + chunk_size] for i in range(0, len(b64), chunk_size)]
+
         await message.answer(
-            f"<b>SESSION_B64</b> (скопируйте целиком и вставьте в Railway Variables):\n\n"
-            f"<code>{b64}</code>",
+            f"<b>SESSION_B64</b> ({len(chunks)} частей).\n"
+            f"Скопируйте все части по порядку и склейте в одну строку без пробелов.\n\n"
+            f"<b>Часть 1/{len(chunks)}</b>",
+            parse_mode="HTML"
+        )
+        for idx, chunk in enumerate(chunks, 1):
+            await message.answer(f"<code>{chunk}</code>", parse_mode="HTML")
+
+        await message.answer(
+            "✅ Готово. Склей все части в одну строку и вставь в Railway Variables как <code>SESSION_B64</code>.",
             parse_mode="HTML"
         )
     except Exception as e:
