@@ -4,14 +4,7 @@ import os
 import re
 import aiosqlite
 from telethon import TelegramClient, events
-from telethon.errors import SessionPasswordNeededError
 from telethon.tl import functions, types
-from telethon.tl.types import (
-    InputMediaGiftItem,
-    InputUser,
-    InputPeerUser,
-    DataJSON
-)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -25,59 +18,55 @@ if not API_ID or not API_HASH:
 
 client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
 
-# --- ОТПРАВКА НАТИВНОГО ОФФЕРА ---
-async def send_native_offer(offer_id: int, target_chat: str):
-    """
-    Отправляет нативный Gift Offer в чат target_chat по данным оффера из БД.
-    """
+async def send_native_offer(offer_id: int, target_chat):
     async with aiosqlite.connect(DB_NAME) as db:
         cur = await db.execute(
-            "SELECT creator_id, nft_link, nft_name, price, currency, expires_at FROM offers WHERE id = ?",
+            "SELECT nft_link, nft_name, price, currency, expires_at FROM offers WHERE id = ?",
             (offer_id,)
         )
         row = await cur.fetchone()
 
     if not row:
-        logging.error(f"Оффер {offer_id} не найден")
+        logging.error(f"Оффер {offer_id} не найден в БД")
         return
 
-    creator_id, nft_link, nft_name, price, currency, expires_at = row
+    nft_link, nft_name, price, currency, expires_at = row
 
-    # Парсим слаг NFT из ссылки: https://t.me/nft/SnoopDogg-232260
-    m = re.search(r'/nft/([A-Za-z0-9_-]+)', nft_link)
-    if not m:
-        logging.error(f"Не удалось распарсить NFT из {nft_link}")
+    # В публичном Telethon API Gift Offer пока нет (или сильно зависит от слоя).
+    # Пробуем найти подходящий метод динамически и вызвать его.
+    method = None
+    for name in dir(functions.messages):
+        if "Gift" in name and ("Offer" in name or "Send" in name):
+            method = getattr(functions.messages, name)
+            logging.info(f"Найден метод: {name}")
+            break
+
+    if method is None:
+        logging.warning("В текущей версии Telethon нет метода для Gift Offer. Публичный API его не предоставляет.")
+        await client.send_message(
+            target_chat,
+            f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\n"
+            f"NFT: {nft_link}\n"
+            f"(нативный Gift Offer недоступен в этой версии Telethon)"
+        )
         return
-
-    nft_slug = m.group(1)
-    # Формируем объект подарка
-    gift = types.InputMediaGiftItem(
-        slug=nft_slug,
-        document_id=0, # подтянется по слагу
-    )
 
     try:
-        # Внутренний MTProto-запрос Gift Offer
-        # Название метода может отличаться в зависимости от слоя Telegram
-        res = await client(functions.messages.SendGiftOfferRequest(
-            peer=target_chat,
-            gift=gift,
-            stars=int(price),
-            random_id=int.from_bytes(os.urandom(8), 'big')
-        ))
-        logging.info(f"Нативный оффер отправлен: {res}")
-    except AttributeError:
-        logging.error("Метод SendGiftOfferRequest отсутствует в текущей версии Telethon. Обнови Telethon до latest.")
+        # Здесь аргументы зависят от версии метода.
+        # Это заготовка — смотри лог выше, там будет имя метода.
+        logging.info(f"Пытаюсь вызвать {method.__name__}")
+        # await client(method(...))
+        await client.send_message(
+            target_chat,
+            f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+        )
     except Exception as e:
-        logging.error(f"Ошибка отправки нативного оффера: {e}")
+        logging.error(f"Ошибка вызова {method.__name__}: {e}")
 
-# --- ПЕРЕХВАТ КОМАНДЫ /offer_XX В БОТЕ-ЧАТЕ ---
 @client.on(events.NewMessage(pattern=r'^/offer_(\d+)$'))
 async def handler_offer(event):
     offer_id = int(event.pattern_match.group(1))
-    # отправляем нативный оффер в этот же чат
     await send_native_offer(offer_id, event.chat_id)
-    # удаляем сообщение с командой
     try:
         await event.delete()
     except Exception:
