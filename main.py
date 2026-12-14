@@ -41,6 +41,7 @@ os.makedirs("data", exist_ok=True)
 DB_NAME = "data/offers.db"
 OFFER_TTL_MINUTES = 59
 
+# --- ГЛОБАЛЬНЫЕ ДЛЯ ЛОГИНА USERBOT ---
 _login_client = None
 _pending_phone = None
 _pending_2fa = False
@@ -150,6 +151,7 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
+# --- TELETHON USERBOT ВНУТРИ ТОГО ЖЕ ПРОЦЕССА ---
 async def start_userbot():
     global ub_client
     if not API_ID or not API_HASH:
@@ -157,6 +159,55 @@ async def start_userbot():
         return
 
     ub_client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
+
+    @ub_client.on(events.NewMessage(pattern=r'^/offer_(\d+)$'))
+    async def handler_offer(event):
+        offer_id = int(event.pattern_match.group(1))
+
+        async with aiosqlite.connect(DB_NAME) as db:
+            cur = await db.execute(
+                "SELECT nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
+                (offer_id,)
+            )
+            row = await cur.fetchone()
+
+        if not row:
+            logging.warning(f"[UB] Оффер {offer_id} не найден")
+            return
+
+        nft_link, nft_name, price, currency, status = row
+        if status != "pending":
+            logging.warning(f"[UB] Оффер {offer_id} неактивен ({status})")
+            return
+
+        # Ищем метод Gift Offer в текущей версии Telethon
+        method = None
+        for name in dir(functions.messages):
+            if "Gift" in name and ("Offer" in name or "Send" in name):
+                method = getattr(functions.messages, name)
+                logging.info(f"[UB] Найден метод: {name}")
+                break
+
+        if method is None:
+            logging.warning("[UB] В текущей версии Telethon нет метода для Gift Offer.")
+            await ub_client.send_message(
+                event.chat_id,
+                f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+            )
+        else:
+            try:
+                # Заготовка: вызов метода будет уточнён по имени из лога
+                await ub_client.send_message(
+                    event.chat_id,
+                    f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+                )
+            except Exception as e:
+                logging.error(f"[UB] Ошибка вызова {method.__name__}: {e}")
+
+        try:
+            await event.delete()
+        except Exception:
+            pass
 
     try:
         await ub_client.connect()
@@ -169,18 +220,23 @@ async def start_userbot():
     except Exception as e:
         logging.error(f"Ошибка запуска userbot: {e}")
 
+# --- ЛОГИН USERBOT ЧЕРЕЗ БОТА ---
 @dp.message(Command("login"))
 async def cmd_login(message: Message):
     global _login_client, _pending_phone, _pending_2fa
+
     if message.from_user.id not in ADMIN_IDS:
         return
+
     if not API_ID or not API_HASH:
-        await message.answer("❌ API_ID или API_HASH не заданы.")
+        await message.answer("❌ API_ID или API_HASH не заданы в переменных Railway.")
         return
+
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("❌ Формат: <code>/login +79001234567</code>", parse_mode="HTML")
         return
+
     phone = parts[1].strip().replace(" ", "")
     try:
         _login_client = TelegramClient(SESSION_PATH, API_ID, API_HASH)
@@ -188,7 +244,11 @@ async def cmd_login(message: Message):
         await _login_client.send_code_request(phone)
         _pending_phone = phone
         _pending_2fa = False
-        await message.answer(f"✅ Код отправлен на <code>{phone}</code>.\n\nВведите: <code>/code 12345</code>", parse_mode="HTML")
+        await message.answer(
+            f"✅ Код отправлен на <code>{phone}</code>.\n\n"
+            f"Введите: <code>/code 12345</code>",
+            parse_mode="HTML"
+        )
     except Exception as e:
         logging.error(f"login error: {e}")
         await message.answer(f"❌ Ошибка при отправке кода: <code>{e}</code>", parse_mode="HTML")
@@ -196,15 +256,19 @@ async def cmd_login(message: Message):
 @dp.message(Command("code"))
 async def cmd_code(message: Message):
     global _login_client, _pending_phone, _pending_2fa
+
     if message.from_user.id not in ADMIN_IDS:
         return
+
     if _login_client is None:
         await message.answer("❌ Сначала выполните /login <номер>")
         return
+
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("❌ Формат: <code>/code 12345</code>", parse_mode="HTML")
         return
+
     code = parts[1].strip()
     try:
         await _login_client.sign_in(phone=_pending_phone, code=code)
@@ -213,11 +277,19 @@ async def cmd_code(message: Message):
         _login_client = None
         _pending_phone = None
         _pending_2fa = False
-        await message.answer(f"✅ Авторизация прошла!\nАккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)", parse_mode="HTML")
+        await message.answer(
+            f"✅ Авторизация прошла!\n"
+            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)",
+            parse_mode="HTML"
+        )
         await start_userbot()
     except SessionPasswordNeededError:
         _pending_2fa = True
-        await message.answer("🔐 На аккаунте включён 2FA.\n\nВведите: <code>/password ТВОЙ_ПАРОЛЬ</code>", parse_mode="HTML")
+        await message.answer(
+            "🔐 На аккаунте включён 2FA (облачный пароль).\n\n"
+            "Введите: <code>/password ТВОЙ_ПАРОЛЬ</code>",
+            parse_mode="HTML"
+        )
     except Exception as e:
         logging.error(f"code error: {e}")
         await message.answer(f"❌ Ошибка: <code>{e}</code>", parse_mode="HTML")
@@ -225,15 +297,19 @@ async def cmd_code(message: Message):
 @dp.message(Command("password"))
 async def cmd_password(message: Message):
     global _login_client, _pending_phone, _pending_2fa
+
     if message.from_user.id not in ADMIN_IDS:
         return
+
     if _login_client is None or not _pending_2fa:
         await message.answer("❌ Сначала выполните /login и /code")
         return
+
     parts = message.text.split(maxsplit=1)
     if len(parts) < 2:
         await message.answer("❌ Формат: <code>/password 123456</code>", parse_mode="HTML")
         return
+
     password = parts[1].strip()
     try:
         await _login_client.sign_in(password=password)
@@ -242,7 +318,11 @@ async def cmd_password(message: Message):
         _login_client = None
         _pending_phone = None
         _pending_2fa = False
-        await message.answer(f"✅ Авторизация прошла!\nАккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)", parse_mode="HTML")
+        await message.answer(
+            f"✅ Авторизация прошла!\n"
+            f"Аккаунт: <b>{me.username or me.first_name}</b> (<code>{me.id}</code>)",
+            parse_mode="HTML"
+        )
         await start_userbot()
     except Exception as e:
         logging.error(f"password error: {e}")
@@ -284,7 +364,7 @@ async def cmd_allow(message: Message):
         return
     parts = message.text.split()
     if len(parts) < 3:
-        await message.answer("❌ Формат: <code>/allow &lt;user_id&gt; &lt;дни&gt;</code>\nДни: <code>1</code>, <code>30</code>, <code>365</code> или <code>0</code> (навсегда)", parse_mode="HTML")
+        await message.answer("❌ Формат: <code>/allow &lt;user_id&gt; &lt;дни&gt;</code>\nДни: <code>1</code>, <code>30</code>, <code>365</code> или <code>0</code> (навсегда)\nПример: <code>/allow 123456789 30</code>", parse_mode="HTML")
         return
     try:
         target_id = int(parts[1])
@@ -369,6 +449,7 @@ async def _build_profile_text(user_id: int) -> str:
                     left = expires_at - int(time.time())
                     d, h = left // 86400, (left % 86400) // 3600
                     access_text = f"✅ Доступ до <b>{until}</b>\n⏳ Осталось: {d} дн. {h} ч."
+
     async with aiosqlite.connect(DB_NAME) as db:
         cur = await db.execute("SELECT COUNT(*) FROM offers WHERE creator_id = ?", (user_id,))
         total = (await cur.fetchone())[0]
@@ -439,19 +520,25 @@ async def process_successful_payment(message: Message):
     payment = message.successful_payment
     user_id = message.from_user.id
     tariff_id = payment.invoice_payload
+
     if tariff_id not in TARIFFS:
         logging.error(f"Неизвестный тариф в платеже: {tariff_id}")
         return
+
     t = TARIFFS[tariff_id]
     now_ts = int(time.time())
+
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'paid', ?)", (user_id, tariff_id, t["amount"], "stars", now_ts))
         await db.commit()
+
     await grant_access(user_id, t["days"])
+
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'", (user_id, tariff_id))
         await db.commit()
         await save_db()
+
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
     text = f"✅ <b>Оплата Stars прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer или через кнопку меню.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
     await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
@@ -480,6 +567,7 @@ async def cmd_start(message: Message):
             [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
             [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
         ])
+
         text = (
             f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
             f"Этот бот помогает создавать офферы (предложения) на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
@@ -534,6 +622,7 @@ async def callback_create_offer(callback: CallbackQuery, state: FSMContext):
     if not await is_allowed(callback.from_user.id):
         await callback.answer("❌ Доступ закрыт. Приобретите тариф.", show_alert=True)
         return
+
     await callback.message.answer("🛠 Создание нового оффера\n\n🔗 Шаг 1 из 4. Отправьте ссылку на NFT-подарок.")
     await state.set_state(OfferStates.waiting_for_nft_link)
     await callback.answer()
@@ -631,41 +720,53 @@ async def _delete_command_message(message: Message):
 async def _publish_offer(message: Message):
     if not message.text:
         return
+
     text_clean = message.text.strip()
     if not text_clean.startswith("/offer_"):
         return
+
     parts = text_clean.split("_")
     if len(parts) < 2:
         return
+
     try:
         offer_id = int(parts[1].split()[0])
     except (IndexError, ValueError):
         await message.answer("❌ Неверный формат команды.")
         return
+
     logging.info(f"[OFFER] id={offer_id}, user={message.from_user.id if message.from_user else None}, chat={message.chat.id}")
+
     if not await is_allowed(message.from_user.id):
         await message.answer("❌ Доступ закрыт.")
         return
+
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "SELECT nft_link, nft_name, price, currency, status, creator_id, expires_at FROM offers WHERE id = ?",
             (offer_id,)
         )
         row = await cursor.fetchone()
+
     if not row:
         await message.answer("❌ Оффер не найден.")
         return
+
     nft_link, nft_name, price, currency, status, creator_id, expires_at = row
     now = int(time.time())
+
     if status != "pending" or (expires_at is not None and expires_at <= now):
         await message.answer("⛔ Этот оффер больше недействителен.")
         return
+
     if creator_id != message.from_user.id and message.from_user.id not in ADMIN_IDS:
         await message.answer("❌ Это не ваш оффер.")
         return
+
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
     price_str = f"{price_formatted}{currency_formatted}"
+
     creator_name = "Пользователь"
     try:
         creator = await bot.get_chat(creator_id)
@@ -675,11 +776,13 @@ async def _publish_offer(message: Message):
             creator_name = creator.first_name
     except Exception:
         pass
+
     left_min = max(0, (expires_at - now) // 60) if expires_at else 0
     if left_min >= 60:
         timer_str = f"Предложение действует еще {left_min // 60} ч. {left_min % 60} мин."
     else:
         timer_str = f"Предложение действует еще {left_min} мин."
+
     hidden_link = f"<a href='{nft_link}'>\u200b</a>"
     offer_text = (
         f"{hidden_link}"
@@ -687,12 +790,14 @@ async def _publish_offer(message: Message):
         f"за коллекционный предмет <b>{nft_name}</b>.\n\n"
         f"{timer_str}"
     )
+
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"),
             InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}")
         ]
     ])
+
     sent = await message.answer(
         offer_text,
         parse_mode="HTML",
@@ -703,7 +808,9 @@ async def _publish_offer(message: Message):
         ),
         reply_markup=keyboard
     )
+
     await _delete_command_message(message)
+
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute(
             "UPDATE offers SET chat_id = ?, message_id = ? WHERE id = ?",
@@ -722,6 +829,7 @@ async def publish_offer_command_business(message: Message):
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
+
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "SELECT creator_id, nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
@@ -731,27 +839,33 @@ async def accept_offer(callback: CallbackQuery):
         if not row:
             await callback.answer("❌ Оффер не найден.", show_alert=True)
             return
+
         creator_id, nft_link, nft_name, price, currency, status = row
         if status != "pending":
             await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
             return
+
         await db.execute("UPDATE offers SET status = 'accepted' WHERE id = ?", (offer_id,))
         await db.commit()
         await save_db()
+
     creator_username = None
     try:
         creator_chat = await bot.get_chat(creator_id)
         creator_username = creator_chat.username
     except Exception:
         pass
+
     if creator_username:
         profile_url = f"https://t.me/{creator_username}"
         profile_hint = f"@{creator_username}"
     else:
         profile_url = f"tg://user?id={creator_id}"
         profile_hint = f"ID {creator_id}"
+
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
+
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
         f"🎁 Подарок: <b>{nft_name}</b>\n"
@@ -759,29 +873,36 @@ async def accept_offer(callback: CallbackQuery):
         f"👇 Нажмите кнопку ниже, чтобы открыть профиль <b>{profile_hint}</b>.\n"
         f"В профиле нажмите <b>«Отправить подарок»</b> и выберите нужный NFT."
     )
+
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Выберите подарок", url=profile_url)],
+        [InlineKeyboardButton(text="🎁 Открыть профиль и отправить подарок", url=profile_url)],
     ])
+
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят. Откройте профиль и отправьте подарок.", show_alert=False)
 
 @dp.callback_query(F.data.startswith("decline_"))
 async def decline_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
+
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute("SELECT status, chat_id, message_id FROM offers WHERE id = ?", (offer_id,))
         row = await cursor.fetchone()
         if not row:
             await callback.answer("❌ Оффер не найден.", show_alert=True)
             return
+
         status, chat_id, message_id = row
         if status != "pending":
             await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
             return
+
         await db.execute("UPDATE offers SET status = 'declined' WHERE id = ?", (offer_id,))
         await db.commit()
         await save_db()
+
     await callback.answer("Оффер отклонён.", show_alert=False)
+
     deleted = False
     try:
         if chat_id and message_id:
@@ -792,12 +913,14 @@ async def decline_offer(callback: CallbackQuery):
             deleted = True
     except Exception as e:
         logging.warning(f"[decline] delete_message failed: {e}")
+
     if not deleted:
         try:
             await callback.message.delete()
             deleted = True
         except Exception as e:
             logging.warning(f"[decline] callback.message.delete failed: {e}")
+
     if not deleted:
         try:
             await callback.message.edit_text("⛔ Оффер недействителен.", parse_mode="HTML")
@@ -823,6 +946,7 @@ async def main():
     await init_db()
     await start_userbot()
     asyncio.create_task(cleanup_expired_offers())
+
     user_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
         BotCommand(command="offer", description="Создать новый оффер"),
@@ -830,6 +954,7 @@ async def main():
         BotCommand(command="profile", description="Мой профиль и статистика"),
     ]
     await bot.set_my_commands(user_commands)
+
     admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
     ]
@@ -838,6 +963,7 @@ async def main():
             commands=admin_commands,
             scope=BotCommandScopeChat(chat_id=admin_id)
         )
+
     print("Бот успешно запущен...")
     await dp.start_polling(bot)
 
