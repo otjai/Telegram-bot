@@ -1,8 +1,11 @@
 import asyncio
 import logging
 import os
+import sys
+import subprocess
 import time
 import aiosqlite
+import requests
 from datetime import datetime
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
@@ -44,12 +47,63 @@ _login_client = None
 _pending_phone = None
 _pending_2fa = False
 ub_client = None
+CUSTOM_TL = None
 
 TARIFFS = {
     "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
     "stars_forever": {"title": "⭐ Доступ навсегда", "price": "100 Stars", "days": 0, "currency": "stars", "amount": 100},
 }
 
+# --- СКАЧИВАНИЕ И ГЕНЕРАЦИЯ TL ---
+TL_SCHEME_URLS = [
+    "https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/Telegram/SourceFiles/mtproto/scheme.tl",
+    "https://raw.githubusercontent.com/telegramdesktop/tdesktop/master/Telegram/SourceFiles/mtproto/scheme.tl",
+]
+
+def download_tl_scheme():
+    for url in TL_SCHEME_URLS:
+        try:
+            r = requests.get(url, timeout=20)
+            if r.status_code == 200 and len(r.text) > 1000:
+                with open("scheme.tl", "w", encoding="utf-8") as f:
+                    f.write(r.text)
+                logging.info(f"TL-схема скачана: {url}")
+                return True
+        except Exception as e:
+            logging.warning(f"Не удалось скачать {url}: {e}")
+    return False
+
+def generate_custom_tl():
+    if not os.path.exists("scheme.tl"):
+        logging.warning("scheme.tl отсутствует — кастомная TL не будет сгенерирована.")
+        return False
+    try:
+        subprocess.check_call([
+            sys.executable, "-m", "telethon_generator",
+            "scheme.tl", "--output", "custom_tl"
+        ])
+        logging.info("Кастомная TL сгенерирована в папку custom_tl")
+        return True
+    except Exception as e:
+        logging.error(f"Ошибка генерации TL: {e}")
+        return False
+
+def load_custom_tl():
+    global CUSTOM_TL
+    if not os.path.isdir("custom_tl"):
+        return None
+    try:
+        sys.path.insert(0, os.path.abspath("custom_tl"))
+        import importlib
+        custom_functions = importlib.import_module("custom_tl.functions")
+        CUSTOM_TL = custom_functions
+        logging.info("custom_tl успешно импортирована.")
+        return custom_functions
+    except Exception as e:
+        logging.error(f"Не удалось импортировать custom_tl: {e}")
+        return None
+
+# --- СИНХРОНИЗАЦИЯ БД ---
 async def save_db():
     try:
         if os.path.exists(DB_NAME):
@@ -149,7 +203,7 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
-# --- MTProto USERBOT ---
+# --- MTProto USERBOT С КАСТОМНОЙ TL ---
 async def start_userbot():
     global ub_client
     if not API_ID or not API_HASH:
@@ -175,30 +229,28 @@ async def start_userbot():
 
         nft_link, nft_name, price, currency, status = row
 
-        # Проверяем наличие метода Gift Offer в текущей TL-схеме
-        gift_methods = [n for n in dir(functions.messages) if "Gift" in n and "Offer" in n]
-        logging.info(f"[UB] Доступные GiftOffer методы: {gift_methods}")
+        # Ищем Gift Offer метод в стандартном TL
+        found_in = {}
+        for mod_name in ("messages", "payments", "premium"):
+            mod = getattr(functions, mod_name, None)
+            if mod:
+                names = [n for n in dir(mod) if "Gift" in n or "Offer" in n]
+                found_in[mod_name] = names
+                logging.info(f"[UB] std {mod_name}: {names}")
 
-        if not gift_methods:
-            logging.error("[UB] В этой версии Telethon нет GiftOffer метода. Нужен TL-слой с ним.")
-            await event.reply("⚠️ MTProto Gift Offer недоступен в текущей версии Telethon.")
-            return
+        # Если в стандартном нет — ищем в кастомной TL
+        if CUSTOM_TL is not None:
+            for mod_name in ("messages", "payments", "premium"):
+                mod = getattr(CUSTOM_TL, mod_name, None)
+                if mod:
+                    names = [n for n in dir(mod) if "Gift" in n or "Offer" in n]
+                    logging.info(f"[UB] custom {mod_name}: {names}")
 
-        method_name = gift_methods[0]
-        method = getattr(functions.messages, method_name)
-
-        # Пытаемся вызвать найденный метод
-        try:
-            peer = await ub_client.get_input_entity(event.chat_id)
-            result = await ub_client(method(
-                peer=peer,
-                slug=nft_name,
-                stars=int(price),
-                random_id=int.from_bytes(os.urandom(8), "big")
-            ))
-            logging.info(f"[UB] GiftOffer отправлен: {result}")
-        except Exception as e:
-            logging.error(f"[UB] Ошибка вызова {method_name}: {e}")
+        # Пока нет подтверждённого метода — отправляем обычное сообщение
+        await ub_client.send_message(
+            event.chat_id,
+            f"🎁 Оффер #{offer_id}: {price} {currency} за {nft_name}\nNFT: {nft_link}"
+        )
 
         try:
             await event.delete()
@@ -402,7 +454,6 @@ async def process_ttl(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(f"👉 Отправьте в чат:\n<code>/offer_{offer_id}</code>", parse_mode="HTML")
     await callback.answer()
 
-# --- AIOGRAM НЕ ПУБЛИКУЕТ ОФФЕР ---
 @dp.message(F.text.startswith("/offer_"))
 async def aiogram_ignore_offer(message: Message):
     return
@@ -467,6 +518,10 @@ async def cleanup_expired_offers():
         await asyncio.sleep(60)
 
 async def main():
+    download_tl_scheme()
+    generate_custom_tl()
+    load_custom_tl()
+
     await init_db()
     await start_userbot()
     asyncio.create_task(cleanup_expired_offers())
