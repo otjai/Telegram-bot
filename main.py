@@ -8,12 +8,16 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import (
-    Message, InlineKeyboardMarkup, InlineKeyboardButton,
-    CallbackQuery, BotCommand, FSInputFile,
-    LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
-    PreCheckoutQuery
-)
+from aiogram.types import Message
+from aiogram.types import InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton
+from aiogram.types import CallbackQuery
+from aiogram.types import BotCommand
+from aiogram.types import FSInputFile
+from aiogram.types import LinkPreviewOptions
+from aiogram.types import BotCommandScopeChat
+from aiogram.types import LabeledPrice
+from aiogram.types import PreCheckoutQuery
 
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
