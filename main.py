@@ -712,11 +712,8 @@ async def accept_offer(callback: CallbackQuery):
     except Exception:
         pass
 
-    gift_slug = nft_name.split("-")[0] if nft_name else ""
-    if creator_username and gift_slug:
-        profile_url = f"https://t.me/{creator_username}?gift={gift_slug}"
-    elif creator_username:
-        profile_url = f"https://t.me/{creator_username}"
+    if creator_username:
+        profile_url = f"https://t.me/{creator_username}?gift"
     else:
         profile_url = f"tg://user?id={creator_id}"
 
@@ -835,3 +832,4 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+    
