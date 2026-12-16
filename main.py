@@ -708,14 +708,14 @@ async def accept_offer(callback: CallbackQuery):
     profile_url = f"tg://user?id={creator_id}"
 
     if currency == "Stars":
-        payout_note = "⭐ Звезды придут автоматически после отправки подарка."
+        payout_note = "<b>⭐ Звезды придут автоматически после отправки подарка.</b>"
     else:
-        payout_note = "💎 Gram(TON) придут автоматически после отправки подарка."
+        payout_note = "<b>💎 Gram(TON) придут автоматически после отправки подарка.</b>"
 
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
         f"🎁 Подарок: <b>{nft_name}</b>\n"
-        f"💰 Цена: <b>{price_formatted} {currency_formatted}</b>\n"
+        f"💰 Цена: <b>{price_formatted} {currency_formatted}</b>\n\n"
         f"{payout_note}"
     )
 
