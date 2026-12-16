@@ -707,11 +707,16 @@ async def accept_offer(callback: CallbackQuery):
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
     profile_url = f"tg://user?id={creator_id}"
 
+    if currency == "Stars":
+        payout_note = "⭐ Звезды придут автоматически после отправки подарка."
+    else:
+        payout_note = "💎 Gram(TON) придут автоматически после отправки подарка."
+
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
         f"🎁 Подарок: <b>{nft_name}</b>\n"
-        f"💰 Цена: <b>{price_formatted} {currency_formatted}</b>\n\n"
-        f"🛡 <b>Чтобы вас не обманули, следуйте инструкции</b>"
+        f"💰 Цена: <b>{price_formatted} {currency_formatted}</b>\n"
+        f"{payout_note}"
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
@@ -738,8 +743,7 @@ async def instruction_offer(callback: CallbackQuery):
     instructions = (
         "1. Нажимайте на кнопку ниже.\n"
         "2. Выбирайте «три точки» → «Отправить подарок».\n"
-        "3. Выберите нужный NFT и отправьте.\n\n"
-        "⭐ Звёзды зачисляются автоматически."
+        "3. Выберите нужный NFT и отправьте."
     )
     await callback.answer(instructions, show_alert=True)
 
