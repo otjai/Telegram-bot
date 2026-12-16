@@ -682,35 +682,10 @@ async def _publish_offer(message: Message):
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
 
-# === 1. НАЖАТИЕ «ПРИНЯТЬ» -> ВСПЛЫВАЮЩЕЕ ОКНО-ПОДТВЕРЖДЕНИЕ ===
+# === НАЖАТИЕ «ПРИНЯТЬ»: СРАЗУ МЕНЯЕМ ОФФЕР + ПОКАЗЫВАЕМ ВСПЛЫВАЮЩЕЕ ОКНО ===
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
-    async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute(
-            "SELECT status FROM offers WHERE id = ?", (offer_id,)
-        )
-        row = await cursor.fetchone()
-        if not row:
-            await callback.answer("❌ Оффер не найден.", show_alert=True)
-            return
-        if row[0] != "pending":
-            await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
-            return
-
-    # Системное окно-подтверждение (alert) как на скриншоте
-    await callback.answer(
-        text=(
-            "Следуйте инструкции, чтобы не потерять подарок и получить оплату.\n\n"
-            "Нажмите «ОК», если вы прочитали это сообщение."
-        ),
-        show_alert=True
-    )
-
-# === 2. ПОСЛЕ «ОК» -> ФИНАЛЬНОЕ СООБЩЕНИЕ С КНОПКАМИ ===
-@dp.callback_query(F.data.startswith("confirm_accept_"))
-async def confirm_accept_offer(callback: CallbackQuery):
-    offer_id = callback.data.split("_", 2)[2]
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "SELECT creator_id, nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
@@ -744,8 +719,19 @@ async def confirm_accept_offer(callback: CallbackQuery):
         [InlineKeyboardButton(text="🎁 Отправить подарок", url=profile_url)],
     ])
 
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
-    await callback.answer()
+    # 1. Меняем сообщение оффера
+    await callback.message.edit_text(
+        text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True
+    )
+
+    # 2. Показываем всплывающее окно (как на скриншоте)
+    await callback.answer(
+        text=(
+            "Следуйте инструкции, чтобы не потерять подарок и получить оплату.\n\n"
+            "Нажмите «ОК», если вы прочитали это сообщение."
+        ),
+        show_alert=True
+    )
 
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
