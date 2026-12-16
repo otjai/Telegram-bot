@@ -682,9 +682,35 @@ async def _publish_offer(message: Message):
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
 
+# === 1. НАЖАТИЕ «ПРИНЯТЬ» -> ВСПЛЫВАЮЩЕЕ ОКНО-ПОДТВЕРЖДЕНИЕ ===
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute(
+            "SELECT status FROM offers WHERE id = ?", (offer_id,)
+        )
+        row = await cursor.fetchone()
+        if not row:
+            await callback.answer("❌ Оффер не найден.", show_alert=True)
+            return
+        if row[0] != "pending":
+            await callback.answer("❌ Оффер уже неактивен.", show_alert=True)
+            return
+
+    # Системное окно-подтверждение (alert) как на скриншоте
+    await callback.answer(
+        text=(
+            "Следуйте инструкции, чтобы не потерять подарок и получить оплату.\n\n"
+            "Нажмите «ОК», если вы прочитали это сообщение."
+        ),
+        show_alert=True
+    )
+
+# === 2. ПОСЛЕ «ОК» -> ФИНАЛЬНОЕ СООБЩЕНИЕ С КНОПКАМИ ===
+@dp.callback_query(F.data.startswith("confirm_accept_"))
+async def confirm_accept_offer(callback: CallbackQuery):
+    offer_id = callback.data.split("_", 2)[2]
     async with aiosqlite.connect(DB_NAME) as db:
         cursor = await db.execute(
             "SELECT creator_id, nft_link, nft_name, price, currency, status FROM offers WHERE id = ?",
@@ -704,18 +730,7 @@ async def accept_offer(callback: CallbackQuery):
 
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
-
-    creator_username = None
-    try:
-        chat = await bot.get_chat(creator_id)
-        creator_username = chat.username
-    except Exception:
-        pass
-
-    if creator_username:
-        gift_url = f"https://t.me/{creator_username}?gift=collection"
-    else:
-        gift_url = f"tg://user?id={creator_id}"
+    profile_url = f"tg://user?id={creator_id}"
 
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
@@ -726,40 +741,10 @@ async def accept_offer(callback: CallbackQuery):
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")],
-        [InlineKeyboardButton(text="🎁 Отправить подарок", callback_data=f"gift_{offer_id}")],
+        [InlineKeyboardButton(text="🎁 Отправить подарок", url=profile_url)],
     ])
 
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
-    await callback.answer("Оффер принят.", show_alert=False)
-
-@dp.callback_query(F.data.startswith("gift_"))
-async def gift_button_handler(callback: CallbackQuery):
-    offer_id = callback.data.split("_", 1)[1]
-    async with aiosqlite.connect(DB_NAME) as db:
-        cursor = await db.execute("SELECT creator_id, nft_name FROM offers WHERE id = ?", (offer_id,))
-        row = await cursor.fetchone()
-    creator_username = None
-    if row:
-        creator_id, nft_name = row
-        try:
-            chat = await bot.get_chat(creator_id)
-            creator_username = chat.username
-        except Exception:
-            pass
-
-    if creator_username:
-        gift_url = f"https://t.me/{creator_username}?gift=collection"
-    else:
-        gift_url = "https://t.me/assgb"
-
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🎁 Открыть окно подарков", url=gift_url)]
-    ])
-    await callback.message.answer(
-        "👇 <b>Нажмите кнопку ниже, чтобы открыть окно подарков:</b>",
-        parse_mode="HTML",
-        reply_markup=keyboard
-    )
     await callback.answer()
 
 @dp.callback_query(F.data.startswith("instruction_"))
