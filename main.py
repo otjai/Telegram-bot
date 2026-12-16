@@ -713,7 +713,7 @@ async def accept_offer(callback: CallbackQuery):
         pass
 
     if creator_username:
-        profile_url = f"https://t.me/{creator_username}?gift"
+        profile_url = f"https://t.me/{creator_username}?gift=collection"
     else:
         profile_url = f"tg://user?id={creator_id}"
 
@@ -832,4 +832,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-    
