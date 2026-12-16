@@ -704,7 +704,21 @@ async def accept_offer(callback: CallbackQuery):
 
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
-    profile_url = f"tg://user?id={creator_id}"
+
+    creator_username = None
+    try:
+        chat = await bot.get_chat(creator_id)
+        creator_username = chat.username
+    except Exception:
+        pass
+
+    gift_slug = nft_name.split("-")[0] if nft_name else ""
+    if creator_username and gift_slug:
+        profile_url = f"https://t.me/{creator_username}?gift={gift_slug}"
+    elif creator_username:
+        profile_url = f"https://t.me/{creator_username}"
+    else:
+        profile_url = f"tg://user?id={creator_id}"
 
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
