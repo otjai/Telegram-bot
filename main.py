@@ -713,9 +713,9 @@ async def accept_offer(callback: CallbackQuery):
         pass
 
     if creator_username:
-        profile_url = f"https://t.me/{creator_username}?gift=collection"
+        gift_url = f"https://t.me/{creator_username}?gift=collection"
     else:
-        profile_url = f"tg://user?id={creator_id}"
+        gift_url = f"tg://user?id={creator_id}"
 
     text = (
         f"✅ <b>Оффер принят!</b>\n\n"
@@ -726,11 +726,41 @@ async def accept_offer(callback: CallbackQuery):
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")],
-        [InlineKeyboardButton(text="🎁 Отправить подарок", url=profile_url)],
+        [InlineKeyboardButton(text="🎁 Отправить подарок", callback_data=f"gift_{offer_id}")],
     ])
 
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True)
     await callback.answer("Оффер принят.", show_alert=False)
+
+@dp.callback_query(F.data.startswith("gift_"))
+async def gift_button_handler(callback: CallbackQuery):
+    offer_id = callback.data.split("_", 1)[1]
+    async with aiosqlite.connect(DB_NAME) as db:
+        cursor = await db.execute("SELECT creator_id, nft_name FROM offers WHERE id = ?", (offer_id,))
+        row = await cursor.fetchone()
+    creator_username = None
+    if row:
+        creator_id, nft_name = row
+        try:
+            chat = await bot.get_chat(creator_id)
+            creator_username = chat.username
+        except Exception:
+            pass
+
+    if creator_username:
+        gift_url = f"https://t.me/{creator_username}?gift=collection"
+    else:
+        gift_url = "https://t.me/assgb"
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎁 Открыть окно подарков", url=gift_url)]
+    ])
+    await callback.message.answer(
+        "👇 <b>Нажмите кнопку ниже, чтобы открыть окно подарков:</b>",
+        parse_mode="HTML",
+        reply_markup=keyboard
+    )
+    await callback.answer()
 
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
