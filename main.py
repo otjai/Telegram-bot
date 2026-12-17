@@ -51,28 +51,28 @@ _processed_offer_ids = {}
 
 TARIFFS = {
     "stars_week": {
-        "title": "⭐ 50 (Stars) — неделя",
+        "title": "⭐ (Stars) - 50 ⭐",
         "price": "50 ⭐",
         "amount": 50,
         "days": 7,
         "currency": "stars",
     },
     "stars_forever": {
-        "title": "⭐ 100 (Stars) — навсегда",
+        "title": "⭐ (Stars) - 100 ⭐",
         "price": "100 ⭐",
         "amount": 100,
         "days": 0,
         "currency": "stars",
     },
     "rub_week": {
-        "title": "💳 100 ₽ — неделя",
+        "title": "💳 (СБП) - 100 ₽",
         "price": "100 ₽",
         "amount": 100,
         "days": 7,
         "currency": "rub",
     },
     "rub_forever": {
-        "title": "💳 200 ₽ — навсегда",
+        "title": "💳 (СБП) - 200 ₽",
         "price": "200 ₽",
         "amount": 200,
         "days": 0,
@@ -200,15 +200,13 @@ def help_menu_kb():
     ])
 
 def prices_kb():
-    buttons = []
-    for tid, t in TARIFFS.items():
-        if t["currency"] == "stars":
-            label = f"⭐ {t['amount']} (Stars)"
-        else:
-            label = f"💳 {t['amount']} ₽"
-        buttons.append([InlineKeyboardButton(text=label, callback_data=f"buy_{tid}")])
-    buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")])
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⭐ (Stars) - 50 ⭐", callback_data="buy_stars_week")],
+        [InlineKeyboardButton(text="⭐ (Stars) - 100 ⭐", callback_data="buy_stars_forever")],
+        [InlineKeyboardButton(text="💳 (СБП) - 100 ₽", callback_data="buy_rub_week")],
+        [InlineKeyboardButton(text="💳 (СБП) - 200 ₽", callback_data="buy_rub_forever")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")],
+    ])
 
 def confirm_order_kb(tariff_id):
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -219,15 +217,11 @@ def confirm_order_kb(tariff_id):
 def _prices_text() -> str:
     lines = ["🏷 <b>Тарифы и цены</b>\n"]
     lines.append("⭐ <b>Telegram Stars</b>")
-    for t in TARIFFS.values():
-        if t["currency"] == "stars":
-            days = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-            lines.append(f"• ⭐ {t['amount']} (Stars) — {days}")
+    lines.append("• ⭐ (Stars) - 50 ⭐ — 7 дней")
+    lines.append("• ⭐ (Stars) - 100 ⭐ — навсегда")
     lines.append("\n💳 <b>СБП (ЮMoney)</b>")
-    for t in TARIFFS.values():
-        if t["currency"] == "rub":
-            days = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-            lines.append(f"• 💳 {t['amount']} ₽ — {days}")
+    lines.append("• 💳 (СБП) - 100 ₽ — 7 дней")
+    lines.append("• 💳 (СБП) - 200 ₽ — навсегда")
     lines.append("\n👇 Выберите тариф для покупки:")
     return "\n".join(lines)
 
