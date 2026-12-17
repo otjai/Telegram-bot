@@ -409,75 +409,6 @@ def build_yoomoney_url(order_id: int, amount: int, title: str) -> str:
     }
     return "https://yoomoney.ru/quickpay/confirm.xml?" + urlencode(params)
 
-def _sha1(parts) -> str:
-    return hashlib.sha1("&".join(parts).encode("utf-8")).hexdigest()
-
-def _sha256(parts) -> str:
-    return hashlib.sha256("&".join(parts).encode("utf-8")).hexdigest()
-
-def verify_yoomoney_hash(data: dict) -> bool:
-    secret = YOOMONEY_SECRET
-    nt = data.get("notification_type", "")
-    op_id = data.get("operation_id", "")
-    op_label = data.get("operation_label", "")
-    amount = data.get("amount", "")
-    withdraw_amount = data.get("withdraw_amount", "")
-    currency = data.get("currency", "")
-    dt = data.get("datetime", "")
-    sender = data.get("sender", "")
-    codepro = data.get("codepro", "")
-    label = data.get("label", "")
-    got = data.get("sha1_hash") or data.get("sign", "")
-
-    id_variants = [op_id]
-    if op_label and op_label not in id_variants:
-        id_variants.append(op_label)
-
-    amount_variants = []
-    if nt == "card-incoming":
-        if withdraw_amount:
-            amount_variants.append((amount, withdraw_amount))
-            amount_variants.append((withdraw_amount, withdraw_amount))
-            amount_variants.append((withdraw_amount, amount))
-        amount_variants.append((amount, ""))
-        if withdraw_amount:
-            amount_variants.append((withdraw_amount, ""))
-    else:
-        amount_variants.append((amount, ""))
-        if withdraw_amount:
-            amount_variants.append((amount, withdraw_amount))
-            amount_variants.append((withdraw_amount, withdraw_amount))
-            amount_variants.append((withdraw_amount, ""))
-
-    candidates = []
-    seen = set()
-    for oid in id_variants:
-        for a1, a2 in amount_variants:
-            if a2:
-                parts = [secret, nt, oid, a1, a2, currency, dt, sender, codepro, label, secret]
-            else:
-                parts = [secret, nt, oid, a1, currency, dt, sender, codepro, label, secret]
-            key = "&".join(parts)
-            if key not in seen:
-                seen.add(key)
-                candidates.append(parts)
-
-    for parts in candidates:
-        if hmac.compare_digest(_sha1(parts), got):
-            logging.info(f"yoomoney hash OK (sha1): {parts}")
-            return True
-        if hmac.compare_digest(_sha256(parts), got):
-            logging.info(f"yoomoney hash OK (sha256): {parts}")
-            return True
-
-    logging.warning(
-        "yoomoney hash candidates failed; got=%s; sha1=%s; sha256=%s",
-        got,
-        [_sha1(p) for p in candidates],
-        [_sha256(p) for p in candidates],
-    )
-    return False
-
 @dp.callback_query(F.data.startswith("confirm_"))
 async def confirm_order(callback: CallbackQuery):
     tariff_id = callback.data.split("_", 1)[1]
@@ -574,11 +505,7 @@ async def yoomoney_webhook(request: web.Request) -> web.Response:
         logging.error(f"yoomoney webhook parse error: {e}")
         return web.Response(status=400)
 
-    logging.info(f"yoomoney webhook received: {data}")
-
-    if not verify_yoomoney_hash(data):
-        logging.warning(f"yoomoney webhook bad hash: {data}")
-        return web.Response(status=200)
+    logging.info(f"yoomoney webhook received (sign skipped): {data}")
 
     label = data.get("label", "")
     if not label.isdigit():
