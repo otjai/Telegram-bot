@@ -412,6 +412,9 @@ def build_yoomoney_url(order_id: int, amount: int, title: str) -> str:
 def _sha1(parts) -> str:
     return hashlib.sha1("&".join(parts).encode("utf-8")).hexdigest()
 
+def _sha256(parts) -> str:
+    return hashlib.sha256("&".join(parts).encode("utf-8")).hexdigest()
+
 def verify_yoomoney_hash(data: dict) -> bool:
     secret = YOOMONEY_SECRET
     nt = data.get("notification_type", "")
@@ -423,7 +426,7 @@ def verify_yoomoney_hash(data: dict) -> bool:
     sender = data.get("sender", "")
     codepro = data.get("codepro", "")
     label = data.get("label", "")
-    got = data.get("sha1_hash", "")
+    got = data.get("sha1_hash") or data.get("sign", "")
 
     candidates = []
     if nt == "card-incoming":
@@ -440,8 +443,10 @@ def verify_yoomoney_hash(data: dict) -> bool:
     for parts in candidates:
         if hmac.compare_digest(_sha1(parts), got):
             return True
+        if hmac.compare_digest(_sha256(parts), got):
+            return True
 
-    logging.warning(f"yoomoney hash candidates failed; got={got}; candidates={[ _sha1(p) for p in candidates ]}")
+    logging.warning(f"yoomoney hash candidates failed; got={got}; candidates={[_sha1(p) for p in candidates]}")
     return False
 
 @dp.callback_query(F.data.startswith("confirm_"))
