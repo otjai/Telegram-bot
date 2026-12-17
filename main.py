@@ -409,25 +409,40 @@ def build_yoomoney_url(order_id: int, amount: int, title: str) -> str:
     }
     return "https://yoomoney.ru/quickpay/confirm.xml?" + urlencode(params)
 
+def _sha1(parts) -> str:
+    return hashlib.sha1("&".join(parts).encode("utf-8")).hexdigest()
+
 def verify_yoomoney_hash(data: dict) -> bool:
     secret = YOOMONEY_SECRET
     nt = data.get("notification_type", "")
     op_id = data.get("operation_id", "")
     amount = data.get("amount", "")
+    withdraw_amount = data.get("withdraw_amount", "")
     currency = data.get("currency", "")
     dt = data.get("datetime", "")
     sender = data.get("sender", "")
     codepro = data.get("codepro", "")
     label = data.get("label", "")
+    got = data.get("sha1_hash", "")
 
+    candidates = []
     if nt == "card-incoming":
-        withdraw_amount = data.get("withdraw_amount", "")
-        parts = [secret, nt, op_id, amount, withdraw_amount, currency, dt, sender, codepro, label, secret]
+        if withdraw_amount:
+            candidates.append([secret, nt, op_id, amount, withdraw_amount, currency, dt, sender, codepro, label, secret])
+        candidates.append([secret, nt, op_id, amount, currency, dt, sender, codepro, label, secret])
+        if withdraw_amount:
+            candidates.append([secret, nt, op_id, withdraw_amount, currency, dt, sender, codepro, label, secret])
     else:
-        parts = [secret, nt, op_id, amount, currency, dt, sender, codepro, label, secret]
+        candidates.append([secret, nt, op_id, amount, currency, dt, sender, codepro, label, secret])
+        if withdraw_amount:
+            candidates.append([secret, nt, op_id, amount, withdraw_amount, currency, dt, sender, codepro, label, secret])
 
-    expected = hashlib.sha1("&".join(parts).encode("utf-8")).hexdigest()
-    return hmac.compare_digest(expected, data.get("sha1_hash", ""))
+    for parts in candidates:
+        if hmac.compare_digest(_sha1(parts), got):
+            return True
+
+    logging.warning(f"yoomoney hash candidates failed; got={got}; candidates={[ _sha1(p) for p in candidates ]}")
+    return False
 
 @dp.callback_query(F.data.startswith("confirm_"))
 async def confirm_order(callback: CallbackQuery):
@@ -524,6 +539,8 @@ async def yoomoney_webhook(request: web.Request) -> web.Response:
     except Exception as e:
         logging.error(f"yoomoney webhook parse error: {e}")
         return web.Response(status=400)
+
+    logging.info(f"yoomoney webhook received: {data}")
 
     if not verify_yoomoney_hash(data):
         logging.warning(f"yoomoney webhook bad hash: {data}")
