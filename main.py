@@ -1,9 +1,13 @@
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
 import time
 import aiosqlite
 from datetime import datetime
+from urllib.parse import urlencode
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -11,20 +15,28 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, BotCommand, FSInputFile,
-    LinkPreviewOptions, BotCommandScopeChat, LabeledPrice,
-    PreCheckoutQuery
+    LinkPreviewOptions, BotCommandScopeChat,
+    LabeledPrice, PreCheckoutQuery
 )
 
-# --- НАСТРОЙКИ ---
+# --- НАСТРОЙКИ (всё из Railway Variables) ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
 SUPPORT_CONTACT = "@assgb"
 
+YOOMONEY_WALLET = os.getenv("YOOMONEY_WALLET")
+YOOMONEY_SECRET = os.getenv("YOOMONEY_SECRET")
+YOOMONEY_RETURN_URL = os.getenv("YOOMONEY_RETURN_URL", "https://t.me/Offers_official_nft_bot")
+WEBHOOK_PORT = int(os.getenv("PORT", os.getenv("WEBHOOK_PORT", "8080")))
+WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/yoomoney/webhook")
+
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
 if not STORAGE_CHAT_ID:
     raise ValueError("ID канала не найден! Добавьте переменную STORAGE_CHAT_ID.")
+if not YOOMONEY_WALLET or not YOOMONEY_SECRET:
+    raise ValueError("Не найдены YOOMONEY_WALLET / YOOMONEY_SECRET в Railway Variables.")
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
@@ -38,8 +50,36 @@ _processed_offer_messages = set()
 _processed_offer_ids = {}
 
 TARIFFS = {
-    "stars_trial": {"title": "⭐ Пробный доступ", "price": "50 Stars", "days": 7, "currency": "stars", "amount": 50},
-    "stars_forever": {"title": "⭐ Доступ навсегда", "price": "100 Stars", "days": 0, "currency": "stars", "amount": 100},
+    # --- Stars ---
+    "stars_week": {
+        "title": "⭐ Неделя (Stars)",
+        "price": "50 ⭐",
+        "amount": 50,
+        "days": 7,
+        "currency": "stars",
+    },
+    "stars_forever": {
+        "title": "⭐ Навсегда (Stars)",
+        "price": "100 ⭐",
+        "amount": 100,
+        "days": 0,
+        "currency": "stars",
+    },
+    # --- Рубли (ЮMoney СБП) ---
+    "rub_week": {
+        "title": "💳 Неделя (СБП)",
+        "price": "100 ₽",
+        "amount": 100,
+        "days": 7,
+        "currency": "rub",
+    },
+    "rub_forever": {
+        "title": "💳 Навсегда (СБП)",
+        "price": "200 ₽",
+        "amount": 200,
+        "days": 0,
+        "currency": "rub",
+    },
 }
 
 async def save_db():
@@ -78,7 +118,7 @@ async def init_db():
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER, chat_id INTEGER, message_id INTEGER, preview_message_id INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
-        await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER)")
+        await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, payment_id TEXT)")
         await db.commit()
 
     async with aiosqlite.connect(DB_NAME) as db:
@@ -90,6 +130,13 @@ async def init_db():
             await db.execute("ALTER TABLE offers ADD COLUMN message_id INTEGER")
         if "preview_message_id" not in cols:
             await db.execute("ALTER TABLE offers ADD COLUMN preview_message_id INTEGER")
+        await db.commit()
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        cur = await db.execute("PRAGMA table_info(orders)")
+        cols = [r[1] for r in await cur.fetchall()]
+        if "payment_id" not in cols:
+            await db.execute("ALTER TABLE orders ADD COLUMN payment_id TEXT")
         await db.commit()
 
     await save_db()
@@ -150,6 +197,21 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="✅ Оплатить", callback_data=f"confirm_{tariff_id}")],
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
+
+def _prices_text() -> str:
+    lines = ["🏷 <b>Тарифы и цены</b>\n"]
+    lines.append("⭐ <b>Telegram Stars</b>")
+    for t in TARIFFS.values():
+        if t["currency"] == "stars":
+            days = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
+            lines.append(f"• {t['title']} — <b>{t['price']}</b> ({days})")
+    lines.append("\n💳 <b>СБП (ЮMoney)</b>")
+    for t in TARIFFS.values():
+        if t["currency"] == "rub":
+            days = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
+            lines.append(f"• {t['title']} — <b>{t['price']}</b> ({days})")
+    lines.append("\n👇 Выберите тариф для покупки:")
+    return "\n".join(lines)
 
 @dp.message(Command("menu"))
 async def cmd_menu_list(message: Message):
@@ -294,8 +356,7 @@ async def cmd_profile(message: Message):
 
 @dp.callback_query(F.data == "show_prices")
 async def show_prices(callback: CallbackQuery):
-    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>100 ⭐</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=prices_kb())
+    await callback.message.edit_text(_prices_text(), parse_mode="HTML", reply_markup=prices_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "read_help")
@@ -322,6 +383,34 @@ async def buy_tariff(callback: CallbackQuery):
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=confirm_order_kb(tariff_id))
     await callback.answer()
 
+def build_yoomoney_url(order_id: int, amount: int, title: str) -> str:
+    params = {
+        "receiver": YOOMONEY_WALLET,
+        "quickpay-form": "button",
+        "targets": f"Оплата тарифа {title} (заказ #{order_id})",
+        "paymentType": "SBPP",
+        "sum": f"{amount:.2f}",
+        "label": str(order_id),
+        "successURL": YOOMONEY_RETURN_URL,
+    }
+    return "https://yoomoney.ru/quickpay/confirm.xml?" + urlencode(params)
+
+def verify_yoomoney_hash(data: dict) -> bool:
+    parts = [
+        YOOMONEY_SECRET,
+        data.get("notification_type", ""),
+        data.get("operation_id", ""),
+        data.get("amount", ""),
+        data.get("currency", ""),
+        data.get("datetime", ""),
+        data.get("sender", ""),
+        data.get("codepro", ""),
+        data.get("label", ""),
+        YOOMONEY_SECRET,
+    ]
+    expected = hashlib.sha1("&".join(parts).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(expected, data.get("sha1_hash", ""))
+
 @dp.callback_query(F.data.startswith("confirm_"))
 async def confirm_order(callback: CallbackQuery):
     tariff_id = callback.data.split("_", 1)[1]
@@ -340,11 +429,38 @@ async def confirm_order(callback: CallbackQuery):
             provider_token="",
             currency="XTR",
             prices=[LabeledPrice(label=t["title"], amount=t["amount"])],
-            start_parameter="create_invoice"
+            start_parameter="create_invoice",
         )
-        await callback.answer("Счет отправлен!", show_alert=False)
-    else:
-        await callback.answer("❌ Неизвестная валюта", show_alert=True)
+        await callback.answer("Счёт в Stars отправлен!", show_alert=False)
+        return
+
+    async with aiosqlite.connect(DB_NAME) as db:
+        cur = await db.execute(
+            "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) "
+            "VALUES (?, ?, ?, 'RUB', 'pending', ?)",
+            (user_id, tariff_id, t["amount"], int(time.time())),
+        )
+        order_id = cur.lastrowid
+        await db.commit()
+        await save_db()
+
+    pay_url = build_yoomoney_url(order_id, t["amount"], t["title"])
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💳 Оплатить по СБП", url=pay_url)],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="show_prices")],
+    ])
+    days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
+    text = (
+        f"🧾 <b>Счёт создан</b>\n\n"
+        f"📦 Тариф: <b>{t['title']}</b>\n"
+        f"💰 К оплате: <b>{t['price']}</b>\n"
+        f"⏳ Срок доступа: <b>{days_text}</b>\n"
+        f"🆔 Заказ: <code>#{order_id}</code>\n\n"
+        f"Нажмите «💳 Оплатить по СБП» — откроется страница ЮMoney.\n"
+        f"После оплаты доступ выдастся автоматически."
+    )
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
+    await callback.answer()
 
 @dp.pre_checkout_query()
 async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
@@ -359,24 +475,95 @@ async def process_successful_payment(message: Message):
         logging.error(f"Неизвестный тариф в платеже: {tariff_id}")
         return
     t = TARIFFS[tariff_id]
+    if t["currency"] != "stars":
+        return
+
     now_ts = int(time.time())
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute(
-            "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) VALUES (?, ?, ?, ?, 'paid', ?)",
-            (user_id, tariff_id, t["amount"], "stars", now_ts)
+            "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at, payment_id) "
+            "VALUES (?, ?, ?, 'XTR', 'paid', ?, ?)",
+            (user_id, tariff_id, t["amount"], now_ts, payment.telegram_payment_charge_id or ""),
         )
         await db.commit()
+
     await grant_access(user_id, t["days"])
+    await save_db()
+
+    days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
+    text = (
+        f"✅ <b>Оплата Stars прошла успешно!</b>\n\n"
+        f"📦 Тариф: <b>{t['title']}</b>\n"
+        f"⏳ Доступ выдан: <b>{days_text}</b>\n\n"
+        f"Спасибо за покупку!"
+    )
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
+
+async def yoomoney_webhook(request: web.Request) -> web.Response:
+    try:
+        data = await request.post()
+        data = {k: v for k, v in data.items()}
+    except Exception as e:
+        logging.error(f"yoomoney webhook parse error: {e}")
+        return web.Response(status=400)
+
+    if not verify_yoomoney_hash(data):
+        logging.warning(f"yoomoney webhook bad hash: {data}")
+        return web.Response(status=200)
+
+    label = data.get("label", "")
+    if not label.isdigit():
+        return web.Response(status=200)
+    order_id = int(label)
+
     async with aiosqlite.connect(DB_NAME) as db:
+        cur = await db.execute(
+            "SELECT user_id, tariff_id, status FROM orders WHERE id = ?",
+            (order_id,),
+        )
+        row = await cur.fetchone()
+        if not row:
+            logging.warning(f"yoomoney webhook: order {order_id} not found")
+            return web.Response(status=200)
+        user_id, tariff_id, status = row
+        if status == "paid":
+            return web.Response(status=200)
         await db.execute(
-            "UPDATE orders SET status = 'paid' WHERE user_id = ? AND tariff_id = ? AND status = 'pending'",
-            (user_id, tariff_id)
+            "UPDATE orders SET status = 'paid', payment_id = ? WHERE id = ?",
+            (data.get("operation_id", ""), order_id),
         )
         await db.commit()
-        await save_db()
+
+    if tariff_id not in TARIFFS:
+        return web.Response(status=200)
+    t = TARIFFS[tariff_id]
+    await grant_access(user_id, t["days"])
+    await save_db()
+
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-    text = f"✅ <b>Оплата Stars прошла успешно!</b>\n\n📦 Тариф: <b>{t['title']}</b>\n⏳ Доступ выдан: <b>{days_text}</b>\n\nСпасибо за покупку! Теперь вы можете создавать офферы командой /offer или через кнопку меню.\n\n📩 Поддержка: {SUPPORT_CONTACT}"
-    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
+    try:
+        await bot.send_message(
+            user_id,
+            f"✅ <b>Оплата прошла успешно!</b>\n\n"
+            f"📦 Тариф: <b>{t['title']}</b>\n"
+            f"⏳ Доступ выдан: <b>{days_text}</b>\n\n"
+            f"Спасибо за покупку!",
+            parse_mode="HTML",
+            reply_markup=main_menu_kb(),
+        )
+    except Exception as e:
+        logging.error(f"notify user failed: {e}")
+
+    return web.Response(status=200)
+
+async def start_webhook_server():
+    app = web.Application()
+    app.router.add_post(WEBHOOK_PATH, yoomoney_webhook)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", WEBHOOK_PORT)
+    await site.start()
+    logging.info(f"Webhook server started on :{WEBHOOK_PORT}{WEBHOOK_PATH}")
 
 @dp.callback_query(F.data == "back_to_menu")
 async def back_to_menu(callback: CallbackQuery):
@@ -431,8 +618,7 @@ async def cmd_start(message: Message):
 
 @dp.message(Command("prices"))
 async def cmd_prices(message: Message):
-    text = "🏷 <b>Тарифы и цены</b>\n\n⭐ <b>Telegram Stars</b>\n• Пробный доступ — <b>50 ⭐</b> (7 дней)\n• Полный доступ — <b>100 ⭐</b> (навсегда)\n\n👇 Выберите тариф для покупки:"
-    await message.answer(text, parse_mode="HTML", reply_markup=prices_kb())
+    await message.answer(_prices_text(), parse_mode="HTML", reply_markup=prices_kb())
 
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
@@ -682,7 +868,6 @@ async def _publish_offer(message: Message):
 async def publish_offer_command_business(message: Message):
     await _publish_offer(message)
 
-# === НАЖАТИЕ «ПРИНЯТЬ»: СРАЗУ МЕНЯЕМ ОФФЕР + ПОКАЗЫВАЕМ ВСПЛЫВАЮЩЕЕ ОКНО ===
 @dp.callback_query(F.data.startswith("accept_"))
 async def accept_offer(callback: CallbackQuery):
     offer_id = callback.data.split("_", 1)[1]
@@ -724,12 +909,10 @@ async def accept_offer(callback: CallbackQuery):
         [InlineKeyboardButton(text="🎁 Отправить подарок", url=profile_url)],
     ])
 
-    # 1. Меняем сообщение оффера
     await callback.message.edit_text(
         text, parse_mode="HTML", reply_markup=keyboard, disable_web_page_preview=True
     )
 
-    # 2. Показываем всплывающее окно (как на скриншоте)
     await callback.answer(
         text=(
             "Следуйте инструкции, чтобы не потерять подарок и получить оплату.\n\n"
@@ -817,6 +1000,7 @@ async def cleanup_expired_offers():
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
+    asyncio.create_task(start_webhook_server())
 
     user_commands = [
         BotCommand(command="start", description="Запустить бота / Главное меню"),
