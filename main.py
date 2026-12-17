@@ -50,7 +50,6 @@ _processed_offer_messages = set()
 _processed_offer_ids = {}
 
 TARIFFS = {
-    # --- Stars ---
     "stars_week": {
         "title": "⭐ Неделя (Stars)",
         "price": "50 ⭐",
@@ -65,7 +64,6 @@ TARIFFS = {
         "days": 0,
         "currency": "stars",
     },
-    # --- Рубли (ЮMoney СБП) ---
     "rub_week": {
         "title": "💳 Неделя (СБП)",
         "price": "100 ₽",
@@ -85,6 +83,10 @@ TARIFFS = {
 async def save_db():
     try:
         if os.path.exists(DB_NAME):
+            try:
+                await bot.unpin_all_chat_messages(chat_id=STORAGE_CHAT_ID)
+            except Exception:
+                pass
             file_to_send = FSInputFile(DB_NAME, filename="offers.db")
             msg = await bot.send_document(
                 chat_id=STORAGE_CHAT_ID,
@@ -113,6 +115,17 @@ async def download_db():
     except Exception as e:
         logging.error(f"Ошибка при скачивании базы: {e}")
 
+async def _db_is_empty() -> bool:
+    try:
+        async with aiosqlite.connect(DB_NAME) as db:
+            cur = await db.execute("SELECT COUNT(*) FROM allowed_users")
+            allowed = (await cur.fetchone())[0]
+            cur = await db.execute("SELECT COUNT(*) FROM offers")
+            offers = (await cur.fetchone())[0]
+            return allowed == 0 and offers == 0
+    except Exception:
+        return True
+
 async def init_db():
     await download_db()
     async with aiosqlite.connect(DB_NAME) as db:
@@ -139,7 +152,8 @@ async def init_db():
             await db.execute("ALTER TABLE orders ADD COLUMN payment_id TEXT")
         await db.commit()
 
-    await save_db()
+    if not await _db_is_empty():
+        await save_db()
 
 async def is_allowed(user_id: int) -> bool:
     if user_id in ADMIN_IDS:
@@ -396,18 +410,22 @@ def build_yoomoney_url(order_id: int, amount: int, title: str) -> str:
     return "https://yoomoney.ru/quickpay/confirm.xml?" + urlencode(params)
 
 def verify_yoomoney_hash(data: dict) -> bool:
-    parts = [
-        YOOMONEY_SECRET,
-        data.get("notification_type", ""),
-        data.get("operation_id", ""),
-        data.get("amount", ""),
-        data.get("currency", ""),
-        data.get("datetime", ""),
-        data.get("sender", ""),
-        data.get("codepro", ""),
-        data.get("label", ""),
-        YOOMONEY_SECRET,
-    ]
+    secret = YOOMONEY_SECRET
+    nt = data.get("notification_type", "")
+    op_id = data.get("operation_id", "")
+    amount = data.get("amount", "")
+    currency = data.get("currency", "")
+    dt = data.get("datetime", "")
+    sender = data.get("sender", "")
+    codepro = data.get("codepro", "")
+    label = data.get("label", "")
+
+    if nt == "card-incoming":
+        withdraw_amount = data.get("withdraw_amount", "")
+        parts = [secret, nt, op_id, amount, withdraw_amount, currency, dt, sender, codepro, label, secret]
+    else:
+        parts = [secret, nt, op_id, amount, currency, dt, sender, codepro, label, secret]
+
     expected = hashlib.sha1("&".join(parts).encode("utf-8")).hexdigest()
     return hmac.compare_digest(expected, data.get("sha1_hash", ""))
 
@@ -513,21 +531,32 @@ async def yoomoney_webhook(request: web.Request) -> web.Response:
 
     label = data.get("label", "")
     if not label.isdigit():
+        logging.warning(f"yoomoney webhook: label is not digit: {data}")
         return web.Response(status=200)
     order_id = int(label)
 
     async with aiosqlite.connect(DB_NAME) as db:
         cur = await db.execute(
-            "SELECT user_id, tariff_id, status FROM orders WHERE id = ?",
+            "SELECT user_id, tariff_id, status, amount FROM orders WHERE id = ?",
             (order_id,),
         )
         row = await cur.fetchone()
         if not row:
             logging.warning(f"yoomoney webhook: order {order_id} not found")
             return web.Response(status=200)
-        user_id, tariff_id, status = row
+        user_id, tariff_id, status, order_amount = row
         if status == "paid":
             return web.Response(status=200)
+
+        amount_for_check = data.get("withdraw_amount") or data.get("amount")
+        try:
+            received = float(str(amount_for_check).replace(",", "."))
+            if abs(received - float(order_amount)) > 1.0:
+                logging.warning(f"yoomoney webhook: amount mismatch for order {order_id}: got {received}, expected {order_amount}")
+                return web.Response(status=200)
+        except (TypeError, ValueError):
+            pass
+
         await db.execute(
             "UPDATE orders SET status = 'paid', payment_id = ? WHERE id = ?",
             (data.get("operation_id", ""), order_id),
