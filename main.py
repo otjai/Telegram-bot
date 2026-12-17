@@ -419,6 +419,7 @@ def verify_yoomoney_hash(data: dict) -> bool:
     secret = YOOMONEY_SECRET
     nt = data.get("notification_type", "")
     op_id = data.get("operation_id", "")
+    op_label = data.get("operation_label", "")
     amount = data.get("amount", "")
     withdraw_amount = data.get("withdraw_amount", "")
     currency = data.get("currency", "")
@@ -428,25 +429,53 @@ def verify_yoomoney_hash(data: dict) -> bool:
     label = data.get("label", "")
     got = data.get("sha1_hash") or data.get("sign", "")
 
-    candidates = []
+    id_variants = [op_id]
+    if op_label and op_label not in id_variants:
+        id_variants.append(op_label)
+
+    amount_variants = []
     if nt == "card-incoming":
         if withdraw_amount:
-            candidates.append([secret, nt, op_id, amount, withdraw_amount, currency, dt, sender, codepro, label, secret])
-        candidates.append([secret, nt, op_id, amount, currency, dt, sender, codepro, label, secret])
+            amount_variants.append((amount, withdraw_amount))
+            amount_variants.append((withdraw_amount, withdraw_amount))
+            amount_variants.append((withdraw_amount, amount))
+        amount_variants.append((amount, ""))
         if withdraw_amount:
-            candidates.append([secret, nt, op_id, withdraw_amount, currency, dt, sender, codepro, label, secret])
+            amount_variants.append((withdraw_amount, ""))
     else:
-        candidates.append([secret, nt, op_id, amount, currency, dt, sender, codepro, label, secret])
+        amount_variants.append((amount, ""))
         if withdraw_amount:
-            candidates.append([secret, nt, op_id, amount, withdraw_amount, currency, dt, sender, codepro, label, secret])
+            amount_variants.append((amount, withdraw_amount))
+            amount_variants.append((withdraw_amount, withdraw_amount))
+            amount_variants.append((withdraw_amount, ""))
+
+    candidates = []
+    seen = set()
+    for oid in id_variants:
+        for a1, a2 in amount_variants:
+            if a2:
+                parts = [secret, nt, oid, a1, a2, currency, dt, sender, codepro, label, secret]
+            else:
+                parts = [secret, nt, oid, a1, currency, dt, sender, codepro, label, secret]
+            key = "&".join(parts)
+            if key not in seen:
+                seen.add(key)
+                candidates.append(parts)
 
     for parts in candidates:
         if hmac.compare_digest(_sha1(parts), got):
+            logging.info(f"yoomoney hash OK (sha1): {parts}")
             return True
         if hmac.compare_digest(_sha256(parts), got):
+            logging.info(f"yoomoney hash OK (sha256): {parts}")
             return True
 
-    logging.warning(f"yoomoney hash candidates failed; got={got}; candidates={[_sha1(p) for p in candidates]}")
+    logging.warning(
+        "yoomoney hash candidates failed; got=%s; sha1=%s; sha256=%s",
+        got,
+        [_sha1(p) for p in candidates],
+        [_sha256(p) for p in candidates],
+    )
     return False
 
 @dp.callback_query(F.data.startswith("confirm_"))
