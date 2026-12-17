@@ -51,28 +51,28 @@ _processed_offer_ids = {}
 
 TARIFFS = {
     "stars_week": {
-        "title": "⭐ Неделя (Stars)",
+        "title": "⭐ 50 (Stars) — неделя",
         "price": "50 ⭐",
         "amount": 50,
         "days": 7,
         "currency": "stars",
     },
     "stars_forever": {
-        "title": "⭐ Навсегда (Stars)",
+        "title": "⭐ 100 (Stars) — навсегда",
         "price": "100 ⭐",
         "amount": 100,
         "days": 0,
         "currency": "stars",
     },
     "rub_week": {
-        "title": "💳 Неделя (СБП)",
+        "title": "💳 100 ₽ — неделя",
         "price": "100 ₽",
         "amount": 100,
         "days": 7,
         "currency": "rub",
     },
     "rub_forever": {
-        "title": "💳 Навсегда (СБП)",
+        "title": "💳 200 ₽ — навсегда",
         "price": "200 ₽",
         "amount": 200,
         "days": 0,
@@ -190,7 +190,7 @@ def main_menu_kb():
         [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
         [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
-        [InlineKeyboardButton(text="📖 ПРОЧИТАЙ", callback_data="read_help")],
+        [InlineKeyboardButton(text="📖 Как пользоваться", callback_data="read_help")],
         [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
     ])
 
@@ -202,7 +202,11 @@ def help_menu_kb():
 def prices_kb():
     buttons = []
     for tid, t in TARIFFS.items():
-        buttons.append([InlineKeyboardButton(text=f"{t['title']} — {t['price']}", callback_data=f"buy_{tid}")])
+        if t["currency"] == "stars":
+            label = f"⭐ {t['amount']} (Stars)"
+        else:
+            label = f"💳 {t['amount']} ₽"
+        buttons.append([InlineKeyboardButton(text=label, callback_data=f"buy_{tid}")])
     buttons.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -218,12 +222,12 @@ def _prices_text() -> str:
     for t in TARIFFS.values():
         if t["currency"] == "stars":
             days = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-            lines.append(f"• {t['title']} — <b>{t['price']}</b> ({days})")
+            lines.append(f"• ⭐ {t['amount']} (Stars) — {days}")
     lines.append("\n💳 <b>СБП (ЮMoney)</b>")
     for t in TARIFFS.values():
         if t["currency"] == "rub":
             days = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-            lines.append(f"• {t['title']} — <b>{t['price']}</b> ({days})")
+            lines.append(f"• 💳 {t['amount']} ₽ — {days}")
     lines.append("\n👇 Выберите тариф для покупки:")
     return "\n".join(lines)
 
@@ -594,7 +598,7 @@ async def cmd_start(message: Message):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
             [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
-            [InlineKeyboardButton(text="📖 ПРОЧИТАЙ", callback_data="read_help")],
+            [InlineKeyboardButton(text="📖 Как пользоваться", callback_data="read_help")],
             [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
         ])
         text = (
