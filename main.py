@@ -222,6 +222,9 @@ def _prices_text() -> str:
     lines.append("\n💳 <b>СБП (ЮMoney)</b>")
     lines.append("• 💳 (СБП) - 100 ₽ — 7 дней")
     lines.append("• 💳 (СБП) - 200 ₽ — навсегда")
+    lines.append("")
+    lines.append("<b>Т-Банк — без комиссии</b>")
+    lines.append("<b>Ozon Банк — без комиссии</b>")
     lines.append("\n👇 Выберите тариф для покупки:")
     return "\n".join(lines)
 
