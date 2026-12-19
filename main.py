@@ -23,7 +23,7 @@ from aiogram.types import (
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_IDS = [1175566660, 6507451258]
 STORAGE_CHAT_ID = int(os.getenv("STORAGE_CHAT_ID", "0"))
-SUPPORT_CONTACT = "@assgb"
+SUPPORT_CONTACT = "@ossgb"
 
 YOOMONEY_WALLET = os.getenv("YOOMONEY_WALLET")
 YOOMONEY_SECRET = os.getenv("YOOMONEY_SECRET")
@@ -131,7 +131,7 @@ async def init_db():
     async with aiosqlite.connect(DB_NAME) as db:
         await db.execute("CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, creator_id INTEGER, nft_link TEXT, nft_name TEXT, price REAL, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, expires_at INTEGER, chat_id INTEGER, message_id INTEGER, preview_message_id INTEGER)")
         await db.execute("CREATE TABLE IF NOT EXISTS allowed_users (user_id INTEGER PRIMARY KEY, expires_at INTEGER)")
-        await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, payment_id TEXT, chat_id INTEGER, message_id INTEGER)")
+        await db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, tariff_id TEXT, amount INTEGER, currency TEXT, status TEXT DEFAULT 'pending', created_at INTEGER, payment_id TEXT)")
         await db.commit()
 
     async with aiosqlite.connect(DB_NAME) as db:
@@ -150,10 +150,6 @@ async def init_db():
         cols = [r[1] for r in await cur.fetchall()]
         if "payment_id" not in cols:
             await db.execute("ALTER TABLE orders ADD COLUMN payment_id TEXT")
-        if "chat_id" not in cols:
-            await db.execute("ALTER TABLE orders ADD COLUMN chat_id INTEGER")
-        if "message_id" not in cols:
-            await db.execute("ALTER TABLE orders ADD COLUMN message_id INTEGER")
         await db.commit()
 
     if not await _db_is_empty():
@@ -189,25 +185,14 @@ class OfferStates(StatesGroup):
     waiting_for_currency = State()
     waiting_for_ttl = State()
 
-def main_menu_kb(has_access: bool):
-    buttons = [
+def main_menu_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
         [InlineKeyboardButton(text="🏷 Тарифы и цены", callback_data="show_prices")],
-    ]
-    if has_access:
-        buttons.append([InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")])
-    buttons.append([InlineKeyboardButton(text="📖 Как пользоваться", callback_data="read_help")])
-    buttons.append([InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")])
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
-
-def profile_kb(has_access: bool):
-    buttons = [
-        [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
-    ]
-    if has_access:
-        buttons.append([InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")])
-    buttons.append([InlineKeyboardButton(text="📖 Как пользоваться", callback_data="read_help")])
-    buttons.append([InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")])
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+        [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
+        [InlineKeyboardButton(text="📖 Как пользоваться", callback_data="read_help")],
+        [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
+    ])
 
 def help_menu_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -237,9 +222,6 @@ def _prices_text() -> str:
     lines.append("\n💳 <b>СБП (ЮMoney)</b>")
     lines.append("• 💳 (СБП) - 100 ₽ — 7 дней")
     lines.append("• 💳 (СБП) - 200 ₽ — навсегда")
-    lines.append("")
-    lines.append("<b>Т-Банк — без комиссии</b>")
-    lines.append("<b>Ozon Банк — без комиссии</b>")
     lines.append("\n👇 Выберите тариф для покупки:")
     return "\n".join(lines)
 
@@ -378,8 +360,11 @@ async def _build_profile_text(user_id: int) -> str:
 @dp.message(Command("profile"))
 async def cmd_profile(message: Message):
     text = await _build_profile_text(message.from_user.id)
-    has = await is_allowed(message.from_user.id)
-    await message.answer(text, parse_mode="HTML", reply_markup=profile_kb(has))
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
+    ])
+    await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
 @dp.callback_query(F.data == "show_prices")
 async def show_prices(callback: CallbackQuery):
@@ -393,7 +378,7 @@ async def read_help(callback: CallbackQuery):
         "1️⃣ <b>Подключи бота как business bot:</b>\n"
         "Заходишь в профиль → «Изменить» → «Автоматизация чата» → пишешь туда юз бота и добавляешь.\n\n"
         "2️⃣ <b>Оффер отправится</b>, если мамонт добавит вас в контакты.\n\n"
-        "💬 <b>По всем вопросам:</b> @assgb"
+        "💬 <b>По всем вопросам:</b> @ossgb"
     )
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=help_menu_kb())
     await callback.answer()
@@ -471,12 +456,6 @@ async def confirm_order(callback: CallbackQuery):
         f"После оплаты доступ выдастся автоматически."
     )
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
-    async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute(
-            "UPDATE orders SET chat_id = ?, message_id = ? WHERE id = ?",
-            (callback.message.chat.id, callback.message.message_id, order_id),
-        )
-        await db.commit()
     await callback.answer()
 
 @dp.pre_checkout_query()
@@ -514,7 +493,7 @@ async def process_successful_payment(message: Message):
         f"⏳ Доступ выдан: <b>{days_text}</b>\n\n"
         f"Спасибо за покупку!"
     )
-    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb(True))
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 async def yoomoney_webhook(request: web.Request) -> web.Response:
     try:
@@ -532,19 +511,16 @@ async def yoomoney_webhook(request: web.Request) -> web.Response:
         return web.Response(status=200)
     order_id = int(label)
 
-    order_chat_id = None
-    order_message_id = None
-
     async with aiosqlite.connect(DB_NAME) as db:
         cur = await db.execute(
-            "SELECT user_id, tariff_id, status, amount, chat_id, message_id FROM orders WHERE id = ?",
+            "SELECT user_id, tariff_id, status, amount FROM orders WHERE id = ?",
             (order_id,),
         )
         row = await cur.fetchone()
         if not row:
             logging.warning(f"yoomoney webhook: order {order_id} not found")
             return web.Response(status=200)
-        user_id, tariff_id, status, order_amount, order_chat_id, order_message_id = row
+        user_id, tariff_id, status, order_amount = row
         if status == "paid":
             return web.Response(status=200)
 
@@ -569,12 +545,6 @@ async def yoomoney_webhook(request: web.Request) -> web.Response:
     await grant_access(user_id, t["days"])
     await save_db()
 
-    if order_chat_id and order_message_id:
-        try:
-            await bot.delete_message(chat_id=order_chat_id, message_id=order_message_id)
-        except Exception as e:
-            logging.warning(f"delete order message failed: {e}")
-
     days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
     try:
         await bot.send_message(
@@ -584,7 +554,7 @@ async def yoomoney_webhook(request: web.Request) -> web.Response:
             f"⏳ Доступ выдан: <b>{days_text}</b>\n\n"
             f"Спасибо за покупку!",
             parse_mode="HTML",
-            reply_markup=main_menu_kb(True),
+            reply_markup=main_menu_kb(),
         )
     except Exception as e:
         logging.error(f"notify user failed: {e}")
@@ -602,22 +572,29 @@ async def start_webhook_server():
 
 @dp.callback_query(F.data == "back_to_menu")
 async def back_to_menu(callback: CallbackQuery):
-    has = await is_allowed(callback.from_user.id)
-    await callback.message.edit_text("👋 <b>Главное меню</b>\n\nВыберите действие:", parse_mode="HTML", reply_markup=main_menu_kb(has))
+    await callback.message.edit_text("👋 <b>Главное меню</b>\n\nВыберите действие:", parse_mode="HTML", reply_markup=main_menu_kb())
     await callback.answer()
 
 @dp.callback_query(F.data == "back_to_profile")
 async def back_to_profile(callback: CallbackQuery):
     await callback.message.delete()
-    has = await is_allowed(callback.from_user.id)
     text = await _build_profile_text(callback.from_user.id)
-    await callback.message.answer(text, parse_mode="HTML", reply_markup=profile_kb(has))
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
+    ])
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
     await callback.answer()
 
 @dp.message(Command("start"))
 async def cmd_start(message: Message):
-    has = await is_allowed(message.from_user.id)
-    if not has:
+    if not await is_allowed(message.from_user.id):
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+            [InlineKeyboardButton(text="👤 Профиль", callback_data="check_profile")],
+            [InlineKeyboardButton(text="📖 Как пользоваться", callback_data="read_help")],
+            [InlineKeyboardButton(text="🆘 Поддержка", url=f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}")],
+        ])
         text = (
             f"👋 <b>Добро пожаловать в NFT Offer Bot!</b>\n\n"
             f"Этот бот помогает создавать офферы (предложения) на покупку NFT-подарков и отправлять их прямо в чат.\n\n"
@@ -629,7 +606,7 @@ async def cmd_start(message: Message):
             f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
             f"📩 Поддержка: {SUPPORT_CONTACT}"
         )
-        await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb(False))
+        await message.answer(text, parse_mode="HTML", reply_markup=keyboard)
         return
 
     text = (
@@ -642,7 +619,7 @@ async def cmd_start(message: Message):
         f"• Оффер живёт {OFFER_TTL_MINUTES} мин.</blockquote>\n\n"
         f"📩 Поддержка: {SUPPORT_CONTACT}"
     )
-    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb(True))
+    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 @dp.message(Command("prices"))
 async def cmd_prices(message: Message):
@@ -651,9 +628,12 @@ async def cmd_prices(message: Message):
 @dp.callback_query(F.data == "check_profile")
 async def process_check_profile(callback: CallbackQuery):
     await callback.answer("Переход в профиль...", show_alert=False)
-    has = await is_allowed(callback.from_user.id)
     text = await _build_profile_text(callback.from_user.id)
-    await callback.message.answer(text, parse_mode="HTML", reply_markup=profile_kb(has))
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🏷 Тарифы", callback_data="show_prices")],
+        [InlineKeyboardButton(text="🎁 Создать оффер", callback_data="create_offer")],
+    ])
+    await callback.message.answer(text, parse_mode="HTML", reply_markup=keyboard)
 
 @dp.message(Command("offer"))
 async def cmd_create(message: Message, state: FSMContext):
