@@ -223,7 +223,7 @@ def _prices_text() -> str:
     lines.append("• 💳 (СБП) - 100 ₽ — 7 дней")
     lines.append("• 💳 (СБП) - 200 ₽ — навсегда")
     lines.append("\n👇 Выберите тариф для покупки:")
-    lines.append("\n🏦 <b>Оплата также доступна через:</b>")
+    lines.append("")
     lines.append("• 💳 <b>Т-Банк</b> — без комиссии")
     lines.append("• 💳 <b>OZON-Банк</b> — без комиссии")
     return "\n".join(lines)
