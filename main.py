@@ -847,8 +847,8 @@ async def _publish_offer(message: Message):
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="❌ Отклонить", callback_data=f"decline_{offer_id}"),
-        InlineKeyboardButton(text="✅ Принять", callback_data=f"accept_{offer_id}")
+        InlineKeyboardButton(text="Отклонить", callback_data=f"decline_{offer_id}"),
+        InlineKeyboardButton(text="Принять", callback_data=f"accept_{offer_id}")
     ]])
 
     sent = await message.answer(
@@ -898,16 +898,7 @@ async def accept_offer(callback: CallbackQuery):
 
     price_formatted = int(price) if float(price).is_integer() else price
     currency_formatted = "⭐Stars" if currency == "Stars" else "💎Gram"
-
-    # --- Ссылка на окно отправки подарка (вариант 1) ---
-    gift_url = f"tg://user?id={creator_id}"
-    try:
-        creator_chat = await bot.get_chat(creator_id)
-        if creator_chat.username:
-            gift_url = f"https://t.me/{creator_chat.username}?gift=1"
-    except Exception as e:
-        logging.warning(f"[accept] get_chat failed for creator {creator_id}: {e}")
-    # ----------------------------------------------------
+    profile_url = f"tg://user?id={creator_id}"
 
     if currency == "Stars":
         payout_note = "<b>⭐ Звезды придут автоматически после отправки подарка.</b>"
@@ -922,8 +913,8 @@ async def accept_offer(callback: CallbackQuery):
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📖 Инструкция", callback_data=f"instruction_{offer_id}")],
-        [InlineKeyboardButton(text="🎁 Отправить подарок", url=gift_url)],
+        [InlineKeyboardButton(text="Инструкция", callback_data=f"instruction_{offer_id}")],
+        [InlineKeyboardButton(text="Передать NFT", url=profile_url)],
     ])
 
     await callback.message.edit_text(
