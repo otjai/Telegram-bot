@@ -859,9 +859,9 @@ async def accept_offer(callback: CallbackQuery):
 @dp.callback_query(F.data.startswith("instruction_"))
 async def instruction_offer(callback: CallbackQuery):
     instructions = (
-        "1. Нажимайте на кнопку ниже.\n"
-        "2. Выбирайте «три точки» → «Отправить подарок».\n"
-        "3. Выберите нужный NFT и отправьте."
+        "1. Нажмите на кнопку «Передать NFT».\n"
+        "2. Выберите «три точки» → «Отправить подарок».\n"
+        "3. Отправьте нужный NFT."
     )
     await callback.answer(instructions, show_alert=True)
 
