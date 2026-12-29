@@ -770,7 +770,7 @@ async def _publish_offer(message: Message):
     offer_text = (
         f"<b>Пользователь {creator_name} предлагает Вам "
         f"{price_formatted} {currency_formatted} за коллекционный предмет "
-        f"{nft_name}.</b>\n\n{timer_str}"
+        f"<a href=\"{nft_link}\">{nft_name}</a>.</b>\n\n{timer_str}"
     )
 
     keyboard = InlineKeyboardMarkup(inline_keyboard=[[
