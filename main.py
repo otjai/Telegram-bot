@@ -1,6 +1,4 @@
 import asyncio
-import hashlib
-import hmac
 import logging
 import os
 import time
@@ -15,8 +13,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, InlineKeyboardMarkup, InlineKeyboardButton,
     CallbackQuery, BotCommand, FSInputFile,
-    LinkPreviewOptions, BotCommandScopeChat,
-    LabeledPrice, PreCheckoutQuery
+    LinkPreviewOptions, BotCommandScopeChat
 )
 
 # --- НАСТРОЙКИ (всё из Railway Variables) ---
@@ -30,10 +27,6 @@ YOOMONEY_SECRET = os.getenv("YOOMONEY_SECRET")
 YOOMONEY_RETURN_URL = os.getenv("YOOMONEY_RETURN_URL", "https://t.me/Offers_official_nft_bot")
 WEBHOOK_PORT = int(os.getenv("PORT", os.getenv("WEBHOOK_PORT", "8080")))
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/yoomoney/webhook")
-
-# --- NFT GIFT (АДМИН) ---
-NFT_GIFT_ID = os.getenv("NFT_GIFT_ID", "heart")
-NFT_GIFT_STARS = int(os.getenv("NFT_GIFT_STARS", "100"))
 
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
@@ -54,20 +47,6 @@ _processed_offer_messages = set()
 _processed_offer_ids = {}
 
 TARIFFS = {
-    "stars_week": {
-        "title": "⭐ (Stars) - 50 ⭐",
-        "price": "50 ⭐",
-        "amount": 50,
-        "days": 7,
-        "currency": "stars",
-    },
-    "stars_forever": {
-        "title": "⭐ (Stars) - 100 ⭐",
-        "price": "100 ⭐",
-        "amount": 100,
-        "days": 0,
-        "currency": "stars",
-    },
     "rub_week": {
         "title": "💳 (СБП) - 100 ₽",
         "price": "100 ₽",
@@ -205,8 +184,6 @@ def help_menu_kb():
 
 def prices_kb():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⭐ (Stars) - 50 ⭐", callback_data="buy_stars_week")],
-        [InlineKeyboardButton(text="⭐ (Stars) - 100 ⭐", callback_data="buy_stars_forever")],
         [InlineKeyboardButton(text="💳 (СБП) - 100 ₽", callback_data="buy_rub_week")],
         [InlineKeyboardButton(text="💳 (СБП) - 200 ₽", callback_data="buy_rub_forever")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")],
@@ -218,27 +195,9 @@ def confirm_order_kb(tariff_id):
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
     ])
 
-def nft_gift_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(
-            text=f"🎁 Запросить NFT-подарок ({NFT_GIFT_STARS} ⭐)",
-            callback_data="nftgift_request"
-        )],
-        [InlineKeyboardButton(text="❌ Отмена", callback_data="nftgift_cancel")],
-    ])
-
-def nft_gift_confirm_kb():
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✅ Подтвердить списание", callback_data="nftgift_confirm")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="nftgift_request")],
-    ])
-
 def _prices_text() -> str:
     lines = ["🏷 <b>Тарифы и цены</b>\n"]
-    lines.append("⭐ <b>Telegram Stars</b>")
-    lines.append("• ⭐ (Stars) - 50 ⭐ — 7 дней")
-    lines.append("• ⭐ (Stars) - 100 ⭐ — навсегда")
-    lines.append("\n💳 <b>СБП (ЮMoney)</b>")
+    lines.append("💳 <b>СБП (ЮMoney)</b>")
     lines.append("• 💳 (СБП) - 100 ₽ — 7 дней")
     lines.append("• 💳 (СБП) - 200 ₽ — навсегда")
     lines.append("\n👇 Выберите тариф для покупки:")
@@ -438,20 +397,6 @@ async def confirm_order(callback: CallbackQuery):
     t = TARIFFS[tariff_id]
     user_id = callback.from_user.id
 
-    if t["currency"] == "stars":
-        await bot.send_invoice(
-            chat_id=user_id,
-            title=t["title"],
-            description=f"Доступ: {'навсегда' if t['days'] == 0 else str(t['days']) + ' дней'}",
-            payload=tariff_id,
-            provider_token="",
-            currency="XTR",
-            prices=[LabeledPrice(label=t["title"], amount=t["amount"])],
-            start_parameter="create_invoice",
-        )
-        await callback.answer("Счёт в Stars отправлен!", show_alert=False)
-        return
-
     async with aiosqlite.connect(DB_NAME) as db:
         cur = await db.execute(
             "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at) "
@@ -479,43 +424,6 @@ async def confirm_order(callback: CallbackQuery):
     )
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=kb)
     await callback.answer()
-
-@dp.pre_checkout_query()
-async def process_pre_checkout_query(pre_checkout_query: PreCheckoutQuery):
-    await bot.answer_pre_checkout_query(pre_checkout_query.id, ok=True)
-
-@dp.message(F.successful_payment)
-async def process_successful_payment(message: Message):
-    payment = message.successful_payment
-    user_id = message.from_user.id
-    tariff_id = payment.invoice_payload
-    if tariff_id not in TARIFFS:
-        logging.error(f"Неизвестный тариф в платеже: {tariff_id}")
-        return
-    t = TARIFFS[tariff_id]
-    if t["currency"] != "stars":
-        return
-
-    now_ts = int(time.time())
-    async with aiosqlite.connect(DB_NAME) as db:
-        await db.execute(
-            "INSERT INTO orders (user_id, tariff_id, amount, currency, status, created_at, payment_id) "
-            "VALUES (?, ?, ?, 'XTR', 'paid', ?, ?)",
-            (user_id, tariff_id, t["amount"], now_ts, payment.telegram_payment_charge_id or ""),
-        )
-        await db.commit()
-
-    await grant_access(user_id, t["days"])
-    await save_db()
-
-    days_text = f"{t['days']} дней" if t["days"] > 0 else "навсегда"
-    text = (
-        f"✅ <b>Оплата Stars прошла успешно!</b>\n\n"
-        f"📦 Тариф: <b>{t['title']}</b>\n"
-        f"⏳ Доступ выдан: <b>{days_text}</b>\n\n"
-        f"Спасибо за покупку!"
-    )
-    await message.answer(text, parse_mode="HTML", reply_markup=main_menu_kb())
 
 async def yoomoney_webhook(request: web.Request) -> web.Response:
     try:
@@ -1024,136 +932,6 @@ async def cleanup_expired_offers():
             logging.error(f"cleanup: {e}")
         await asyncio.sleep(60)
 
-# ===================== NFT GIFT (ADMIN) =====================
-
-@dp.message(Command("nftgift"))
-async def cmd_nftgift(message: Message):
-    if message.from_user.id not in ADMIN_IDS:
-        return
-    try:
-        balance = await bot.get_my_star_balance()
-        amount = balance.amount
-    except Exception as e:
-        logging.error(f"[nftgift] get_my_star_balance failed: {e}")
-        amount = "?"
-
-    text = (
-        "🎁 <b>Админ: запрос NFT-подарка</b>\n\n"
-        f"👤 Получатель: <code>{message.from_user.id}</code>\n"
-        f"🎨 Коллекция (gift_id): <code>{NFT_GIFT_ID}</code>\n"
-        f"💰 Ориентировочно: <b>{NFT_GIFT_STARS} ⭐</b>\n"
-        f"⭐ Баланс бота: <b>{amount} ⭐</b>\n\n"
-        "Нажмите кнопку ниже, чтобы запросить NFT-подарок себе."
-    )
-    await message.answer(text, parse_mode="HTML", reply_markup=nft_gift_kb())
-
-
-@dp.callback_query(F.data == "nftgift_request")
-async def nftgift_request(callback: CallbackQuery):
-    if callback.from_user.id not in ADMIN_IDS:
-        await callback.answer("❌ Только для админов", show_alert=True)
-        return
-    try:
-        balance = await bot.get_my_star_balance()
-        amount = balance.amount
-    except Exception as e:
-        logging.error(f"[nftgift] balance: {e}")
-        amount = "?"
-
-    text = (
-        "⚠️ <b>Подтверждение</b>\n\n"
-        f"Будет куплен NFT-подарок из коллекции <code>{NFT_GIFT_ID}</code> "
-        f"и отправлен на ваш аккаунт <code>{callback.from_user.id}</code>.\n\n"
-        f"⭐ Баланс бота: <b>{amount} ⭐</b>\n"
-        f"Ориентировочная цена: <b>{NFT_GIFT_STARS} ⭐</b>\n\n"
-        "Списание произойдёт с баланса бота. Продолжить?"
-    )
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=nft_gift_confirm_kb())
-    await callback.answer()
-
-
-@dp.callback_query(F.data == "nftgift_cancel")
-async def nftgift_cancel(callback: CallbackQuery):
-    if callback.from_user.id not in ADMIN_IDS:
-        await callback.answer("❌ Только для админов", show_alert=True)
-        return
-    await callback.message.edit_text("❌ Запрос NFT-подарка отменён.")
-    await callback.answer()
-
-
-@dp.callback_query(F.data == "nftgift_confirm")
-async def nftgift_confirm(callback: CallbackQuery):
-    if callback.from_user.id not in ADMIN_IDS:
-        await callback.answer("❌ Только для админов", show_alert=True)
-        return
-
-    await callback.answer("Отправляю запрос...", show_alert=False)
-
-    try:
-        result = await bot.send_gift(
-            user_id=callback.from_user.id,
-            gift_id=NFT_GIFT_ID,
-            text="🎁 NFT-подарок от бота"
-        )
-        logging.info(f"[nftgift] sent: {result}")
-
-        try:
-            balance = await bot.get_my_star_balance()
-            amount = balance.amount
-        except Exception:
-            amount = "?"
-
-        text = (
-            "✅ <b>NFT-подарок отправлен!</b>\n\n"
-            f"🎨 Коллекция: <code>{NFT_GIFT_ID}</code>\n"
-            f"👤 Получатель: <code>{callback.from_user.id}</code>\n"
-            f"⭐ Остаток на балансе бота: <b>{amount} ⭐</b>\n\n"
-            "Подарок должен появиться в вашем профиле в течение нескольких секунд."
-        )
-        await callback.message.edit_text(text, parse_mode="HTML")
-    except Exception as e:
-        logging.error(f"[nftgift] send_gift failed: {e}")
-        await callback.message.edit_text(
-            f"❌ <b>Не удалось отправить NFT-подарок</b>\n\n"
-            f"Ошибка: <code>{e}</code>\n\n"
-            "Проверьте:\n"
-            "• достаточно ли звёзд на балансе бота;\n"
-            f"• корректен ли gift_id (<code>{NFT_GIFT_ID}</code>) — посмотрите список через /giftlist.",
-            parse_mode="HTML"
-        )
-
-
-@dp.message(Command("giftlist"))
-async def cmd_giftlist(message: Message):
-    if message.from_user.id not in ADMIN_IDS:
-        return
-    try:
-        gifts = await bot.get_available_gifts()
-    except Exception as e:
-        await message.answer(f"❌ Ошибка getAvailableGifts: <code>{e}</code>", parse_mode="HTML")
-        return
-
-    items = gifts.gifts if hasattr(gifts, "gifts") else gifts
-    lines = ["🎁 <b>Доступные подарки (gift_id — цена ⭐):</b>\n"]
-    for g in items[:60]:
-        gid = getattr(g, "id", "?")
-        stars = getattr(g, "star_count", "?")
-        limited = getattr(g, "is_limited", False)
-        tag = "🧬 NFT" if limited else "🎁 обычный"
-        lines.append(f"• <code>{gid}</code> — {stars} ⭐ — {tag}")
-
-    lines.append("\nСкопируй нужный <code>gift_id</code> в переменную <code>NFT_GIFT_ID</code>.")
-    text = "\n".join(lines)
-
-    if len(text) > 4000:
-        chunks = [text[i:i+3900] for i in range(0, len(text), 3900)]
-        for ch in chunks:
-            await message.answer(ch, parse_mode="HTML")
-    else:
-        await message.answer(text, parse_mode="HTML")
-
-# ===================== /NFT GIFT =====================
-
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
@@ -1169,8 +947,6 @@ async def main():
 
     admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
-        BotCommand(command="nftgift", description="[Админ] Купить NFT-подарок себе"),
-        BotCommand(command="giftlist", description="[Админ] Список доступных подарков"),
     ]
     for admin_id in ADMIN_IDS:
         await bot.set_my_commands(commands=admin_commands, scope=BotCommandScopeChat(chat_id=admin_id))
