@@ -31,6 +31,10 @@ YOOMONEY_RETURN_URL = os.getenv("YOOMONEY_RETURN_URL", "https://t.me/Offers_offi
 WEBHOOK_PORT = int(os.getenv("PORT", os.getenv("WEBHOOK_PORT", "8080")))
 WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/yoomoney/webhook")
 
+# --- NFT GIFT (АДМИН) ---
+NFT_GIFT_ID = os.getenv("NFT_GIFT_ID", "heart")
+NFT_GIFT_STARS = int(os.getenv("NFT_GIFT_STARS", "100"))
+
 if not BOT_TOKEN:
     raise ValueError("Токен не найден! Добавьте переменную BOT_TOKEN.")
 if not STORAGE_CHAT_ID:
@@ -212,6 +216,21 @@ def confirm_order_kb(tariff_id):
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✅ Оплатить", callback_data=f"confirm_{tariff_id}")],
         [InlineKeyboardButton(text="⬅️ Отмена", callback_data="back_to_menu")],
+    ])
+
+def nft_gift_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(
+            text=f"🎁 Запросить NFT-подарок ({NFT_GIFT_STARS} ⭐)",
+            callback_data="nftgift_request"
+        )],
+        [InlineKeyboardButton(text="❌ Отмена", callback_data="nftgift_cancel")],
+    ])
+
+def nft_gift_confirm_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Подтвердить списание", callback_data="nftgift_confirm")],
+        [InlineKeyboardButton(text="⬅️ Назад", callback_data="nftgift_request")],
     ])
 
 def _prices_text() -> str:
@@ -1005,6 +1024,136 @@ async def cleanup_expired_offers():
             logging.error(f"cleanup: {e}")
         await asyncio.sleep(60)
 
+# ===================== NFT GIFT (ADMIN) =====================
+
+@dp.message(Command("nftgift"))
+async def cmd_nftgift(message: Message):
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    try:
+        balance = await bot.get_my_star_balance()
+        amount = balance.amount
+    except Exception as e:
+        logging.error(f"[nftgift] get_my_star_balance failed: {e}")
+        amount = "?"
+
+    text = (
+        "🎁 <b>Админ: запрос NFT-подарка</b>\n\n"
+        f"👤 Получатель: <code>{message.from_user.id}</code>\n"
+        f"🎨 Коллекция (gift_id): <code>{NFT_GIFT_ID}</code>\n"
+        f"💰 Ориентировочно: <b>{NFT_GIFT_STARS} ⭐</b>\n"
+        f"⭐ Баланс бота: <b>{amount} ⭐</b>\n\n"
+        "Нажмите кнопку ниже, чтобы запросить NFT-подарок себе."
+    )
+    await message.answer(text, parse_mode="HTML", reply_markup=nft_gift_kb())
+
+
+@dp.callback_query(F.data == "nftgift_request")
+async def nftgift_request(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("❌ Только для админов", show_alert=True)
+        return
+    try:
+        balance = await bot.get_my_star_balance()
+        amount = balance.amount
+    except Exception as e:
+        logging.error(f"[nftgift] balance: {e}")
+        amount = "?"
+
+    text = (
+        "⚠️ <b>Подтверждение</b>\n\n"
+        f"Будет куплен NFT-подарок из коллекции <code>{NFT_GIFT_ID}</code> "
+        f"и отправлен на ваш аккаунт <code>{callback.from_user.id}</code>.\n\n"
+        f"⭐ Баланс бота: <b>{amount} ⭐</b>\n"
+        f"Ориентировочная цена: <b>{NFT_GIFT_STARS} ⭐</b>\n\n"
+        "Списание произойдёт с баланса бота. Продолжить?"
+    )
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=nft_gift_confirm_kb())
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "nftgift_cancel")
+async def nftgift_cancel(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("❌ Только для админов", show_alert=True)
+        return
+    await callback.message.edit_text("❌ Запрос NFT-подарка отменён.")
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "nftgift_confirm")
+async def nftgift_confirm(callback: CallbackQuery):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("❌ Только для админов", show_alert=True)
+        return
+
+    await callback.answer("Отправляю запрос...", show_alert=False)
+
+    try:
+        result = await bot.send_gift(
+            user_id=callback.from_user.id,
+            gift_id=NFT_GIFT_ID,
+            text="🎁 NFT-подарок от бота"
+        )
+        logging.info(f"[nftgift] sent: {result}")
+
+        try:
+            balance = await bot.get_my_star_balance()
+            amount = balance.amount
+        except Exception:
+            amount = "?"
+
+        text = (
+            "✅ <b>NFT-подарок отправлен!</b>\n\n"
+            f"🎨 Коллекция: <code>{NFT_GIFT_ID}</code>\n"
+            f"👤 Получатель: <code>{callback.from_user.id}</code>\n"
+            f"⭐ Остаток на балансе бота: <b>{amount} ⭐</b>\n\n"
+            "Подарок должен появиться в вашем профиле в течение нескольких секунд."
+        )
+        await callback.message.edit_text(text, parse_mode="HTML")
+    except Exception as e:
+        logging.error(f"[nftgift] send_gift failed: {e}")
+        await callback.message.edit_text(
+            f"❌ <b>Не удалось отправить NFT-подарок</b>\n\n"
+            f"Ошибка: <code>{e}</code>\n\n"
+            "Проверьте:\n"
+            "• достаточно ли звёзд на балансе бота;\n"
+            f"• корректен ли gift_id (<code>{NFT_GIFT_ID}</code>) — посмотрите список через /giftlist.",
+            parse_mode="HTML"
+        )
+
+
+@dp.message(Command("giftlist"))
+async def cmd_giftlist(message: Message):
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    try:
+        gifts = await bot.get_available_gifts()
+    except Exception as e:
+        await message.answer(f"❌ Ошибка getAvailableGifts: <code>{e}</code>", parse_mode="HTML")
+        return
+
+    items = gifts.gifts if hasattr(gifts, "gifts") else gifts
+    lines = ["🎁 <b>Доступные подарки (gift_id — цена ⭐):</b>\n"]
+    for g in items[:60]:
+        gid = getattr(g, "id", "?")
+        stars = getattr(g, "star_count", "?")
+        limited = getattr(g, "is_limited", False)
+        tag = "🧬 NFT" if limited else "🎁 обычный"
+        lines.append(f"• <code>{gid}</code> — {stars} ⭐ — {tag}")
+
+    lines.append("\nСкопируй нужный <code>gift_id</code> в переменную <code>NFT_GIFT_ID</code>.")
+    text = "\n".join(lines)
+
+    if len(text) > 4000:
+        chunks = [text[i:i+3900] for i in range(0, len(text), 3900)]
+        for ch in chunks:
+            await message.answer(ch, parse_mode="HTML")
+    else:
+        await message.answer(text, parse_mode="HTML")
+
+# ===================== /NFT GIFT =====================
+
 async def main():
     await init_db()
     asyncio.create_task(cleanup_expired_offers())
@@ -1020,6 +1169,8 @@ async def main():
 
     admin_commands = user_commands + [
         BotCommand(command="menu", description="[Админ] Список выданных доступов"),
+        BotCommand(command="nftgift", description="[Админ] Купить NFT-подарок себе"),
+        BotCommand(command="giftlist", description="[Админ] Список доступных подарков"),
     ]
     for admin_id in ADMIN_IDS:
         await bot.set_my_commands(commands=admin_commands, scope=BotCommandScopeChat(chat_id=admin_id))
